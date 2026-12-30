@@ -1,0 +1,26 @@
+name: Feature request
+description: Предложить улучшение игры, движка или документации
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему решает предложение
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Предлагаемое решение
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Рассмотренные варианты
+  - type: textarea
+    id: notes
+    attributes:
+      label: Дополнительные материалы
+      description: Ссылки, кадры, замеры или ограничения.

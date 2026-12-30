@@ -1,0 +1,35 @@
+name: Bug report
+description: Сообщить о воспроизводимой ошибке игры или инструментов
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Что произошло
+      description: Опишите наблюдаемое поведение и ожидаемый результат.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Как воспроизвести
+      description: Перечислите шаги, режим, погоду, разрешение и настройки.
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit или версия
+  - type: textarea
+    id: environment
+    attributes:
+      label: Окружение
+      description: Windows, видеокарта, драйвер, режим окна и дополнительные параметры запуска.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Логи и кадры
+      description: Не прикладывайте секреты, settings.json или личные данные.

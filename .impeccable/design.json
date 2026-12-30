@@ -1,0 +1,391 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-30T11:40:24.830Z",
+  "title": "Design System: Winter Roads",
+  "extensions": {
+    "colorMeta": {
+      "base": {
+        "role": "neutral",
+        "displayName": "Графит",
+        "canonical": "#0C0D0E",
+        "tonalRamp": [
+          "oklch(15% 0.0010 248.00)",
+          "oklch(26% 0.0017 248.00)",
+          "oklch(38% 0.0024 248.00)",
+          "oklch(49% 0.0027 248.00)",
+          "oklch(61% 0.0027 248.00)",
+          "oklch(72% 0.0020 248.00)",
+          "oklch(84% 0.0011 248.00)",
+          "oklch(95% 0.0004 248.00)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Асфальт",
+        "canonical": "#15171A",
+        "tonalRamp": [
+          "oklch(15% 0.0024 258.37)",
+          "oklch(26% 0.0042 258.37)",
+          "oklch(38% 0.0061 258.37)",
+          "oklch(49% 0.0067 258.37)",
+          "oklch(61% 0.0067 258.37)",
+          "oklch(72% 0.0050 258.37)",
+          "oklch(84% 0.0028 258.37)",
+          "oklch(95% 0.0009 258.37)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Сланец",
+        "canonical": "#292D33",
+        "tonalRamp": [
+          "oklch(15% 0.0044 258.37)",
+          "oklch(26% 0.0076 258.37)",
+          "oklch(38% 0.0111 258.37)",
+          "oklch(49% 0.0123 258.37)",
+          "oklch(61% 0.0123 258.37)",
+          "oklch(72% 0.0091 258.37)",
+          "oklch(84% 0.0052 258.37)",
+          "oklch(95% 0.0016 258.37)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Сталь",
+        "canonical": "#40444B",
+        "tonalRamp": [
+          "oklch(15% 0.0046 261.74)",
+          "oklch(26% 0.0081 261.74)",
+          "oklch(38% 0.0118 261.74)",
+          "oklch(49% 0.0130 261.74)",
+          "oklch(61% 0.0130 261.74)",
+          "oklch(72% 0.0096 261.74)",
+          "oklch(84% 0.0055 261.74)",
+          "oklch(95% 0.0017 261.74)"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "Снег",
+        "canonical": "#F5F6F8",
+        "tonalRamp": [
+          "oklch(15% 0.0010 264.54)",
+          "oklch(26% 0.0018 264.54)",
+          "oklch(38% 0.0026 264.54)",
+          "oklch(49% 0.0029 264.54)",
+          "oklch(61% 0.0029 264.54)",
+          "oklch(72% 0.0021 264.54)",
+          "oklch(84% 0.0012 264.54)",
+          "oklch(95% 0.0004 264.54)"
+        ]
+      },
+      "dim": {
+        "role": "neutral",
+        "displayName": "Иней",
+        "canonical": "#BCC3CD",
+        "tonalRamp": [
+          "oklch(15% 0.0057 257.21)",
+          "oklch(26% 0.0099 257.21)",
+          "oklch(38% 0.0145 257.21)",
+          "oklch(49% 0.0160 257.21)",
+          "oklch(61% 0.0160 257.21)",
+          "oklch(72% 0.0118 257.21)",
+          "oklch(84% 0.0068 257.21)",
+          "oklch(95% 0.0021 257.21)"
+        ]
+      },
+      "blue": {
+        "role": "primary",
+        "displayName": "Кобальт",
+        "canonical": "#315DCC",
+        "tonalRamp": [
+          "oklch(15% 0.0640 264.52)",
+          "oklch(26% 0.1110 264.52)",
+          "oklch(38% 0.1622 264.52)",
+          "oklch(49% 0.1793 264.52)",
+          "oklch(61% 0.1793 264.52)",
+          "oklch(72% 0.1321 264.52)",
+          "oklch(84% 0.0755 264.52)",
+          "oklch(95% 0.0236 264.52)"
+        ]
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Голубой фокус",
+        "canonical": "#91BAFF",
+        "tonalRamp": [
+          "oklch(15% 0.0388 260.54)",
+          "oklch(26% 0.0672 260.54)",
+          "oklch(38% 0.0982 260.54)",
+          "oklch(49% 0.1085 260.54)",
+          "oklch(61% 0.1085 260.54)",
+          "oklch(72% 0.0800 260.54)",
+          "oklch(84% 0.0457 260.54)",
+          "oklch(95% 0.0143 260.54)"
+        ]
+      },
+      "mint": {
+        "role": "secondary",
+        "displayName": "Мятный",
+        "canonical": "#72E1BB",
+        "tonalRamp": [
+          "oklch(15% 0.0417 168.75)",
+          "oklch(26% 0.0723 168.75)",
+          "oklch(38% 0.1057 168.75)",
+          "oklch(49% 0.1168 168.75)",
+          "oklch(61% 0.1168 168.75)",
+          "oklch(72% 0.0861 168.75)",
+          "oklch(84% 0.0492 168.75)",
+          "oklch(95% 0.0154 168.75)"
+        ]
+      },
+      "amber": {
+        "role": "secondary",
+        "displayName": "Янтарный",
+        "canonical": "#FFC170",
+        "tonalRamp": [
+          "oklch(15% 0.0434 72.32)",
+          "oklch(26% 0.0752 72.32)",
+          "oklch(38% 0.1099 72.32)",
+          "oklch(49% 0.1214 72.32)",
+          "oklch(61% 0.1214 72.32)",
+          "oklch(72% 0.0895 72.32)",
+          "oklch(84% 0.0511 72.32)",
+          "oklch(95% 0.0160 72.32)"
+        ]
+      },
+      "red": {
+        "role": "secondary",
+        "displayName": "Коралловый",
+        "canonical": "#FF8A82",
+        "tonalRamp": [
+          "oklch(15% 0.0511 25.07)",
+          "oklch(26% 0.0886 25.07)",
+          "oklch(38% 0.1295 25.07)",
+          "oklch(49% 0.1432 25.07)",
+          "oklch(61% 0.1432 25.07)",
+          "oklch(72% 0.1055 25.07)",
+          "oklch(84% 0.0603 25.07)",
+          "oklch(95% 0.0188 25.07)"
+        ]
+      },
+      "ice": {
+        "role": "secondary",
+        "displayName": "Лёд",
+        "canonical": "#89DCFF",
+        "tonalRamp": [
+          "oklch(15% 0.0337 226.86)",
+          "oklch(26% 0.0584 226.86)",
+          "oklch(38% 0.0854 226.86)",
+          "oklch(49% 0.0943 226.86)",
+          "oklch(61% 0.0943 226.86)",
+          "oklch(72% 0.0695 226.86)",
+          "oklch(84% 0.0397 226.86)",
+          "oklch(95% 0.0124 226.86)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "small": {
+        "displayName": "Пояснение",
+        "purpose": "Подстрока спринта и подпись отсечки."
+      },
+      "body": {
+        "displayName": "Основной текст",
+        "purpose": "Описание и текстовое значение."
+      },
+      "body-bold": {
+        "displayName": "Показание",
+        "purpose": "Время этапа и действие рядом с клавишей."
+      },
+      "label": {
+        "displayName": "Действие",
+        "purpose": "Строки меню и выбор поездки."
+      },
+      "value": {
+        "displayName": "Выбор",
+        "purpose": "Название цвета и версия привода."
+      },
+      "timer": {
+        "displayName": "Секундомер",
+        "purpose": "Прошедшее время спринта."
+      },
+      "title": {
+        "displayName": "Заголовок",
+        "purpose": "Название автомобиля и экран About."
+      },
+      "speed": {
+        "displayName": "Скорость",
+        "purpose": "Показание внешнего спидометра."
+      },
+      "display": {
+        "displayName": "Перевал",
+        "purpose": "Название Nordpass в главном меню."
+      }
+    },
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.23,1,0.32,1)",
+        "purpose": "Сдвиг страницы и отклик выбранной строки."
+      },
+      {
+        "name": "transition",
+        "value": "250ms",
+        "purpose": "Вход страницы со смещением на 16 единиц. В салоне и при --reduced-motion смещение отключено."
+      },
+      {
+        "name": "hover",
+        "value": "125ms",
+        "purpose": "Отклик при наведении мыши."
+      },
+      {
+        "name": "press",
+        "value": "100ms",
+        "purpose": "Линейное затухание отклика на щелчок."
+      },
+      {
+        "name": "hit-fade",
+        "value": "400ms",
+        "purpose": "Исчезновение сообщения об ударе."
+      },
+      {
+        "name": "notification-fade",
+        "value": "200ms",
+        "purpose": "Исчезновение режима дворников и подтверждения снимка."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "minimum-window-width",
+        "value": "800px"
+      },
+      {
+        "name": "minimum-window-height",
+        "value": "450px"
+      },
+      {
+        "name": "canvas-width",
+        "value": "1280px"
+      },
+      {
+        "name": "canvas-height",
+        "value": "720px"
+      },
+      {
+        "name": "settings-compact",
+        "value": "480px"
+      },
+      {
+        "name": "settings-short-binding-hint",
+        "value": "490px"
+      },
+      {
+        "name": "settings-hide-reset-hint",
+        "value": "525px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Выбранное действие",
+      "kind": "button",
+      "refersTo": "action-selected",
+      "description": "Строка, которую подтверждает Enter.",
+      "html": "<div class=\"ds-preview\"><button class=\"ds-action\"><svg width=\"26\" height=\"24\" viewBox=\"-13 -12 26 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" aria-hidden=\"true\"><path d=\"M-11 -2L-7 -8H7L11 -2V6H-11V-2H11M-9 2h4M5 2h4M-7 6v3M7 6v3\"/></svg>Garage<span class=\"ds-arrow\"><svg width=\"26\" height=\"24\" viewBox=\"-13 -12 26 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" aria-hidden=\"true\"><path d=\"M-9 0H9M2 -7L9 0L2 7\"/></svg></span></button></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-action{display:flex;align-items:center;gap:15px;width:340px;height:54px;padding:0 17px 0 15px;border:none;border-radius:6px;background:#f5f6f8;color:#0c0d0e;font:700 20px \"Segoe UI\",sans-serif;letter-spacing:-.25px}.ds-arrow{margin-left:auto;display:flex;opacity:1;transition:transform 125ms cubic-bezier(.23,1,.32,1)}.ds-action:hover,.ds-action:focus-visible{background:#f5f6f8;color:#0c0d0e;outline:0}.ds-action:is(:hover,:focus-visible) .ds-arrow{opacity:1}.ds-action:hover .ds-arrow{transform:translateX(3px)}.ds-action:active{background:#d7e4fa}.ds-action:active .ds-arrow{transform:translateX(-3px)}@media(prefers-reduced-motion:reduce){.ds-arrow,.ds-action:hover .ds-arrow,.ds-action:active .ds-arrow{transform:none;transition:none}}"
+    },
+    {
+      "name": "Обычное действие",
+      "kind": "button",
+      "refersTo": "action",
+      "description": "Действие без фокуса на главном экране.",
+      "html": "<div class=\"ds-preview\"><button class=\"ds-action\"><svg width=\"26\" height=\"24\" viewBox=\"-13 -12 26 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" aria-hidden=\"true\"><path d=\"M-10 -7H10M-10 0H10M-10 7H10M-3 -10V-4M5 -3V3M-5 4V10\"/></svg>Settings<span class=\"ds-arrow\"><svg width=\"26\" height=\"24\" viewBox=\"-13 -12 26 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" aria-hidden=\"true\"><path d=\"M-9 0H9M2 -7L9 0L2 7\"/></svg></span></button></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-action{display:flex;align-items:center;gap:15px;width:340px;height:54px;padding:0 17px 0 15px;border:none;border-radius:6px;background:transparent;color:#f5f6f8;font:700 20px \"Segoe UI\",sans-serif;letter-spacing:-.25px}.ds-arrow{margin-left:auto;display:flex;opacity:0;transition:transform 125ms cubic-bezier(.23,1,.32,1)}.ds-action:hover,.ds-action:focus-visible{background:#f5f6f8;color:#0c0d0e;outline:0}.ds-action:is(:hover,:focus-visible) .ds-arrow{opacity:1}.ds-action:hover .ds-arrow{transform:translateX(3px)}.ds-action:active{background:#d7e4fa}.ds-action:active .ds-arrow{transform:translateX(-3px)}@media(prefers-reduced-motion:reduce){.ds-arrow,.ds-action:hover .ds-arrow,.ds-action:active .ds-arrow{transform:none;transition:none}}"
+    },
+    {
+      "name": "Начало поездки",
+      "kind": "button",
+      "refersTo": "drive",
+      "description": "Выбор свободной поездки в гараже.",
+      "html": "<div class=\"ds-preview\"><button class=\"ds-action\"><svg width=\"26\" height=\"24\" viewBox=\"-13 -12 26 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" aria-hidden=\"true\"><path d=\"M-9 9L-4 -9M9 9L4 -9M0 -9v4M0 -3v4M0 4v4\"/></svg>Free drive<span class=\"ds-arrow\"><svg width=\"26\" height=\"24\" viewBox=\"-13 -12 26 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" aria-hidden=\"true\"><path d=\"M-9 0H9M2 -7L9 0L2 7\"/></svg></span></button></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-action{display:flex;align-items:center;gap:15px;width:340px;height:58px;padding:0 17px 0 15px;border:none;border-radius:6px;background:rgba(41,45,51,.93);color:#f5f6f8;font:700 20px \"Segoe UI\",sans-serif;letter-spacing:-.25px}.ds-arrow{margin-left:auto;display:flex;opacity:0;transition:transform 125ms cubic-bezier(.23,1,.32,1)}.ds-action:hover,.ds-action:focus-visible{background:#f5f6f8;color:#0c0d0e;outline:0}.ds-action:is(:hover,:focus-visible) .ds-arrow{opacity:1}.ds-action:hover .ds-arrow{transform:translateX(3px)}.ds-action:active{background:#d7e4fa}.ds-action:active .ds-arrow{transform:translateX(-3px)}@media(prefers-reduced-motion:reduce){.ds-arrow,.ds-action:hover .ds-arrow,.ds-action:active .ds-arrow{transform:none;transition:none}}"
+    },
+    {
+      "name": "Образцы краски",
+      "kind": "chip",
+      "refersTo": "swatch-selected",
+      "description": "Фрагмент палитры с выбранным цветом Crimson red.",
+      "html": "<div class=\"ds-preview\"><button class=\"ds-paint\" aria-label=\"Crimson red\" aria-pressed=\"true\"><span style=\"background:rgb(193,28,39)\"></span></button><button class=\"ds-paint\" aria-label=\"Pearl white\" aria-pressed=\"false\"><span style=\"background:rgb(233,239,244)\"></span></button><button class=\"ds-paint\" aria-label=\"Midnight blue\" aria-pressed=\"false\"><span style=\"background:rgb(37,77,125)\"></span></button><button class=\"ds-paint\" aria-label=\"Graphite\" aria-pressed=\"false\"><span style=\"background:rgb(82,87,99)\"></span></button><button class=\"ds-paint\" aria-label=\"Obsidian\" aria-pressed=\"false\"><span style=\"background:rgb(28,30,34)\"></span></button></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-paint{width:34px;height:36px;border:none;padding:2px 3px 3px 0;background:none}.ds-paint span{display:block;width:31px;height:31px;box-sizing:border-box;border:1px solid #40444b;border-radius:5px}.ds-paint:hover span,.ds-paint:focus-visible span{border-color:#91baff}.ds-paint[aria-pressed=true] span,.ds-paint:active span{border:2px solid #f5f6f8;box-shadow:inset 0 0 0 2px #0c0d0e}"
+    },
+    {
+      "name": "Вкладки настроек",
+      "kind": "nav",
+      "refersTo": "tab-active",
+      "description": "Равные области выбора. Голубая линия под текущей вкладкой.",
+      "html": "<div class=\"ds-preview\"><nav class=\"ds-tabs\"><button aria-current=\"page\">Graphics</button><button>Audio</button><button>Controls</button><button>Gameplay</button><button>Weather</button></nav></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-tabs{display:flex;width:560px;max-width:100%;border-bottom:1px solid #40444b}.ds-tabs button{flex:1;background:none;color:#bcc3cd;font:700 17px \"Segoe UI\",sans-serif;height:42px;border:none;border-bottom:3px solid transparent}.ds-tabs button:hover,.ds-tabs button:focus-visible{color:#f5f6f8;border-color:#40444b}.ds-tabs button[aria-current],.ds-tabs button:active{color:#f5f6f8;border-color:#91baff}"
+    },
+    {
+      "name": "Включённый параметр",
+      "kind": "input",
+      "refersTo": "switch-on",
+      "description": "Состояние обозначают надпись и положение ручки.",
+      "html": "<div class=\"ds-preview\"><label class=\"ds-switch\"><input type=\"checkbox\" role=\"switch\" aria-label=\"VSync\" checked><span></span><i></i></label></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-switch{position:relative;display:flex;align-items:center;gap:18px;padding:8px 18px;font-size:17px;border-radius:6px}.ds-switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0}.ds-switch span:before{content:\"Off\"}.ds-switch input:checked+span:before{content:\"On\"}.ds-switch i{width:42px;height:22px;border-radius:6px;background:#40444b}.ds-switch i:before{content:\"\";display:block;width:16px;height:16px;border-radius:4px;background:#f5f6f8;margin:3px}.ds-switch input:checked~i{background:#315dcc}.ds-switch input:checked~i:before{margin-left:23px}.ds-switch:hover,.ds-switch:has(input:focus-visible){background:#292d33}.ds-switch:active{background:#363a41}"
+    },
+    {
+      "name": "Выключенный параметр",
+      "kind": "input",
+      "refersTo": "switch-off",
+      "description": "Состояние обозначают надпись и положение ручки.",
+      "html": "<div class=\"ds-preview\"><label class=\"ds-switch\"><input type=\"checkbox\" role=\"switch\" aria-label=\"VSync\"><span></span><i></i></label></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-switch{position:relative;display:flex;align-items:center;gap:18px;padding:8px 18px;font-size:17px;border-radius:6px}.ds-switch input{position:absolute;inset:0;width:100%;height:100%;opacity:0;margin:0}.ds-switch span:before{content:\"Off\"}.ds-switch input:checked+span:before{content:\"On\"}.ds-switch i{width:42px;height:22px;border-radius:6px;background:#40444b}.ds-switch i:before{content:\"\";display:block;width:16px;height:16px;border-radius:4px;background:#f5f6f8;margin:3px}.ds-switch input:checked~i{background:#315dcc}.ds-switch input:checked~i:before{margin-left:23px}.ds-switch:hover,.ds-switch:has(input:focus-visible){background:#292d33}.ds-switch:active{background:#363a41}"
+    },
+    {
+      "name": "Переназначение",
+      "kind": "input",
+      "refersTo": "binding",
+      "description": "Ожидание ввода в Controls.",
+      "html": "<div class=\"ds-preview\"><button class=\"ds-binding\">Accelerate<strong>Press a key...</strong></button></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-binding{display:flex;align-items:center;justify-content:space-between;width:386px;height:35px;padding:0 82px 0 14px;border:none;border-radius:6px;background:#315dcc;color:#f5f6f8;font:17px \"Segoe UI\",sans-serif}.ds-binding:hover,.ds-binding:focus-visible,.ds-binding:active{background:#315dcc}"
+    },
+    {
+      "name": "Скорость",
+      "kind": "custom",
+      "refersTo": "speedometer",
+      "description": "Фрагмент приборов на стоянке при дневном свете.",
+      "html": "<div class=\"ds-preview\"><div class=\"ds-speed\"><b>0</b><strong>km/h</strong><i>D</i><div class=\"ds-power\"></div><div class=\"ds-meta\"><strong>0 kW</strong><span>15:00</span><span>-5°C</span></div></div></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-speed{width:264px;height:122px;border-radius:8px;background:rgba(12,13,14,.89);position:relative;font-size:17px;color:#bcc3cd}.ds-speed b{display:inline-block;margin:-4px 8px 0 14px;font-size:64px;color:#f5f6f8;letter-spacing:-1.6px}.ds-speed i{position:absolute;right:18px;top:17px;width:36px;border-radius:5px;background:#f5f6f8;color:#0c0d0e;font:700 20px/36px \"Segoe UI\",sans-serif;text-align:center}.ds-power{position:absolute;top:76px;left:18px;width:228px;height:4px;background:#40444b}.ds-power:before{content:\"\";position:absolute;top:-3px;left:75px;width:2px;height:10px;background:#f5f6f8}.ds-meta{position:absolute;top:90px;left:18px;display:grid;grid-template-columns:86px 57px 70px;font-size:16px}.ds-meta strong{color:#f5f6f8}"
+    },
+    {
+      "name": "Предупреждение о льде",
+      "kind": "custom",
+      "refersTo": "alert",
+      "description": "Условие и расстояние на одной строке.",
+      "html": "<div class=\"ds-preview\"><div class=\"ds-ice\"><svg width=\"24\" height=\"24\" viewBox=\"-12 -12 24 24\" stroke=\"currentColor\" fill=\"none\" stroke-width=\"1.9\" aria-hidden=\"true\"><path transform=\"rotate(0)\" d=\"M0 0V11M-3 8L0 5L3 8\"/><path transform=\"rotate(60)\" d=\"M0 0V11M-3 8L0 5L3 8\"/><path transform=\"rotate(120)\" d=\"M0 0V11M-3 8L0 5L3 8\"/><path transform=\"rotate(180)\" d=\"M0 0V11M-3 8L0 5L3 8\"/><path transform=\"rotate(240)\" d=\"M0 0V11M-3 8L0 5L3 8\"/><path transform=\"rotate(300)\" d=\"M0 0V11M-3 8L0 5L3 8\"/></svg>Ice &nbsp; 90 m</div></div>",
+      "css": ".ds-preview{display:inline-flex;align-items:center;padding:12px;background:#15171a;color:#f5f6f8;font-family:\"Segoe UI\",sans-serif}.ds-ice{display:flex;align-items:center;gap:9px;box-sizing:border-box;width:188px;height:39px;border-radius:6px;padding:0 10px;background:rgba(12,13,14,.89);color:#89dcff;font:700 17px \"Segoe UI\",sans-serif}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Automotive Minimalism — Premium Digital Experience",
+    "overview": "На перевале взгляд сначала находит автомобиль и дорогу. Слева две белые вершины со сквозным просветом повторяют силуэт гор и линию разметки. Под названием Nordpass сразу идёт меню. Белая строка «Гараж» ведёт к выбору машины и режима поездки.\n\nВ гараже игрок видит, как выглядит краска на кузове в текущем освещении. При старте поездки меню уступает место дороге. Приборы занимают края кадра, а метка ближайшей отсечки появляется над трассой только при приближении.",
+    "keyCharacteristics": [
+      "Одна рабочая колонка рядом с открытым видом на машину.",
+      "Белый фон со стрелкой выделяет действие. Голубая линия обозначает редактируемый параметр или вкладку.",
+      "Числа и подписи на графите читаются поверх снега и ночной дороги."
+    ],
+    "rules": [],
+    "dos": [
+      "Do сохраняйте единый прямоугольник для рисования и обработки ввода при смещении панели.",
+      "Do отделяйте время заезда от штрафа и показывайте знак разницы с рекордом.",
+      "Do сверяйте подписи клавиш с текущими назначениями игрока."
+    ],
+    "donts": [
+      "Don't перекрывайте бортовой экран внешними элементами и не меняйте общие ресурсы его отрисовки.",
+      "Don't передавайте опасность только цветом. Добавляйте пиктограмму и пояснение.",
+      "Don't закрывайте автомобиль декоративными панелями и не задерживайте действие до конца перехода."
+    ]
+  }
+}

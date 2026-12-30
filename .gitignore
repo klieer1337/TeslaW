@@ -1,0 +1,14 @@
+/target/
+/dist/
+/models/
+/captures/
+/settings.json
+*.log
+*.pdb
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+*.user
+Thumbs.db
+Desktop.ini
