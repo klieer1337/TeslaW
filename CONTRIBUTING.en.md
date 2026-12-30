@@ -57,7 +57,8 @@ cargo run --release --locked -- --bench --hidden
   secrets.
 - Do not add a model, texture, font, or sound without recording its author, URL,
   and license in `CREDITS.md`.
-- Do not present Tesla, wgpu, Bevy, or asset authors as project contributors.
+- Bevy ECS and wgpu are third-party project dependencies. When updating their
+  versions, update `Cargo.toml`, `Cargo.lock`, and their role in `CREDITS.md`.
 - Control changes must update the key table in `README.md` and the relevant file
   in `docs/`.
 - Add localized UI text in Russian and English when a localized screen changes.

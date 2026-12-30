@@ -20,6 +20,16 @@ File supplied in the original workspace. Attribution, URL and license are reprod
 
 Created by Klieer. В заставке использованы логотипы [wgpu](https://github.com/gfx-rs/wgpu/blob/trunk/logo.png) и [Bevy](https://github.com/bevyengine/bevy/blob/main/assets/branding/bevy_logo_dark.png). Игра использует wgpu для графики и bevy_ecs для работы с игровыми объектами.
 
-## Программные компоненты
+## Технологии и их роль
 
-DirectX 12 через wgpu, окно winit, математика glam, сущности bevy_ecs, звук Kira, загрузка Rayon. Работа с файлами, данными, графикой и вводом использует gltf, image, bytemuck, serde, serde_json, ab_glyph, pollster и anyhow. Версии закреплены в Cargo.lock. Пакет Windows включает THIRD_PARTY.txt с уведомлениями и адресами исходных дистрибутивов, включая неизменённый [triple_buffer 9.0.1](https://crates.io/crates/triple_buffer/9.0.1) под MPL-2.0.
+| Проект | Роль в Winter Roads |
+| --- | --- |
+| [Bevy ECS](https://github.com/bevyengine/bevy) | `World`, `Schedule`, сущности игрока и трафика, ресурсы физики и порядок систем в `engine-core`. Используется только модуль ECS, полный Bevy не подключается. |
+| [wgpu](https://github.com/gfx-rs/wgpu) | DX12-устройство, поверхности, буферы, render passes и WGSL-пайплайны в `engine-renderer`. Шейдеры находятся в `assets/shaders/`. |
+| [winit](https://github.com/rust-windowing/winit) | Окно, события клавиатуры и мыши. |
+| [Kira](https://github.com/tesselode/kira) | Сведение процедурных звуков шин, подвески, ветра и трафика. |
+
+Остальные зависимости перечислены в `Cargo.toml`, а точные версии закреплены в
+`Cargo.lock`. Пакет Windows включает `THIRD_PARTY.txt` с уведомлениями и адресами
+исходных дистрибутивов, включая неизменённый
+[triple_buffer 9.0.1](https://crates.io/crates/triple_buffer/9.0.1) под MPL-2.0.

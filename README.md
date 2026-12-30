@@ -5,6 +5,13 @@
 [![Rust checks](https://github.com/klieer1337/TeslaW/actions/workflows/ci.yml/badge.svg)](https://github.com/klieer1337/TeslaW/actions/workflows/ci.yml)
 [Участие в разработке](CONTRIBUTING.md) · [English guide](CONTRIBUTING.en.md) · [Документация](docs/README.md) · [Безопасность](SECURITY.md)
 
+## Технологии
+
+Winter Roads использует [Bevy ECS](https://github.com/bevyengine/bevy) для
+сущностей и порядка систем симуляции, а [wgpu](https://github.com/gfx-rs/wgpu)
+для DirectX 12, render passes и WGSL-шейдеров. Их конкретные роли и остальные
+зависимости перечислены в [CREDITS.md](CREDITS.md).
+
 ## Превью
 
 <p align="center">
