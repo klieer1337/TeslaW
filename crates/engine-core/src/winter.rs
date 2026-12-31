@@ -1,5 +1,5 @@
 //! Player-specific equipment, persistent local snow compression and broken parts.
-use crate::{Car, Weather, road};
+use crate::{Car, road};
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -37,9 +37,7 @@ struct Print {
 
 #[derive(Default, Clone, Debug)]
 pub struct Winter {
-    /// Accumulation on the bodywork and the exposed, unwiped glass.
-    pub deposit: f32,
-    pub glass_snow: f32,
+    pub snow: crate::BodySnow,
     pub buried: f32,
     time: f32,
     // Half-metre strips on a bounded, rolling local grid. Each axle
@@ -48,28 +46,8 @@ pub struct Winter {
 }
 
 impl Winter {
-    pub(crate) fn advance(&mut self, w: &Weather, speed: f32, dt: f32) {
+    pub(crate) fn tick_tracks(&mut self, dt: f32) {
         self.time += dt;
-        let snowfall = w.precip.clamp(0., 1.35) * (-w.temp * 1.6).clamp(0., 1.);
-        let wind = (speed.abs() / 52.).min(1.35);
-        let melt = w.temp.clamp(0., 5.) * (0.044 + 0.10 * w.precip);
-        // Accretion and loss act together, including at motorway speeds.
-        // Integrate analytically so the time course is frame-rate independent.
-        let layer = |mass: f32, fall: f32, loss: f32| {
-            let rate = fall + loss;
-            let target = fall / rate;
-            (mass + (target - mass) * -(-rate * dt).exp_m1()).clamp(0., 1.)
-        };
-        self.deposit = layer(
-            self.deposit,
-            0.049 * snowfall * (1. + 0.32 * wind),
-            0.003 + 0.096 * wind * wind + melt,
-        );
-        self.glass_snow = layer(
-            self.glass_snow,
-            0.31 * snowfall * (1. + 0.7 * wind),
-            0.037 + 0.057 * wind + 2. * melt,
-        );
     }
 
     pub(crate) fn compact(
@@ -149,7 +127,7 @@ impl Car {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Definition, STEP, Simulation};
+    use crate::{Definition, STEP, Simulation, Weather};
     #[test]
     fn tracks_follow_the_footprint_and_refill() {
         let mut winter = Winter::default();
@@ -162,49 +140,6 @@ mod tests {
         winter.time += 40.;
         assert_eq!(winter.compact(Vec3::Z, 0, 1., 0., STEP), 0.);
     }
-    #[test]
-    fn snow_collects_and_sheds_with_wind_and_thaw() {
-        let mut winter = Winter::default();
-        for _ in 0..1200 {
-            winter.advance(&Weather::new(6, 23., 1.), 0., 1. / 30.);
-        }
-        let parked = winter.deposit;
-        assert!(parked > 0.6);
-        for _ in 0..600 {
-            winter.advance(&Weather::new(7, 12., 1.), 32., 1. / 30.);
-        }
-        assert!(winter.deposit < parked * 0.25);
-    }
-    #[test]
-    fn light_snow_builds_gradually_even_on_a_fast_car() {
-        for preset in [2, 3, 4, 6] {
-            for speed in [0., 32., 68.] {
-                let w = Weather::new(preset, 14., 1.);
-                let mut winter = Winter::default();
-                let mut reference = Winter::default();
-                for _ in 0..15 {
-                    let before = winter.deposit;
-                    for _ in 0..240 {
-                        winter.advance(&w, speed, STEP);
-                    }
-                    assert!(winter.deposit > before && winter.deposit - before < 0.09);
-                    reference.advance(&w, speed, 1.);
-                }
-                assert!(winter.deposit > 0.09 && winter.glass_snow > 0.4);
-                assert!((winter.deposit - reference.deposit).abs() < 0.00002);
-                let covered = winter.deposit;
-                winter.advance(&Weather::new(0, 14., 1.), speed, STEP);
-                assert!(winter.deposit <= covered && winter.deposit > covered - 0.002);
-            }
-        }
-        let mut clear = Winter::default();
-        for preset in [0, 1, 5, 7] {
-            clear.advance(&Weather::new(preset, 14., 1.), 22., 30.);
-        }
-        clear.advance(&Weather::new(4, 14., 0.), 22., 30.);
-        assert_eq!((clear.deposit, clear.glass_snow), (0., 0.));
-    }
-
     #[test]
     fn damaged_springs_respect_the_wheel_well_at_every_height() {
         let def = Definition::read("../../assets/vehicles/model3.json".as_ref()).unwrap();

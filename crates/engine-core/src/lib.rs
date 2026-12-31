@@ -1,3 +1,5 @@
+mod body_snow;
+pub use body_snow::BodySnow;
 mod winter;
 pub use winter::{Customization, Winter};
 mod panel;

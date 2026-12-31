@@ -1,4 +1,6 @@
 //! Hidden regression captures for the real DX12 night pipeline.
+#[path = "night_qa/snow.rs"]
+mod snow;
 use anyhow::{Context, Result, ensure};
 use engine_core::{Car, Definition, Driver, Weather};
 use engine_renderer::{Frame, Optics, Renderer, View};
@@ -44,6 +46,10 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
     let mut gfx = Renderer::new(Arc::new(el.create_window(attr)?), assets)?;
     gfx.resize(size.width, size.height, false);
     gfx.ui.begin(size.width, size.height);
+    snow::check(&mut gfx, &def, &root.join("captures/snow"))?;
+    if std::env::args().any(|a| a == "--snow-only") {
+        return Ok(());
+    }
     for name in [
         "low", "high", "snow", "heated", "mist", "passing", "left", "center", "right", "reverse",
         "front", "rear", "tail", "day", "dome", "dark", "bank", "powder",
@@ -81,7 +87,14 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             for _ in 0..180 {
                 car.step(&def, Default::default(), &w, engine_core::STEP);
             }
-            car.winter.deposit = if name == "bank" { 0. } else { 0.89 };
+            let mm = if name == "bank" { 0. } else { 22. };
+            car.winter.snow = engine_core::BodySnow {
+                roof: mm,
+                hood: mm,
+                deck: mm,
+                windshield: mm,
+                ..Default::default()
+            };
         }
         let preset = if drift {
             4
@@ -92,10 +105,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
         };
         let weather = Weather::new(preset, if name == "day" || drift { 14. } else { 23. }, 1.);
         if preset == 6 {
-            car.winter.glass_snow = 0.85;
-        }
-        if drift {
-            car.winter.glass_snow = car.winter.deposit;
+            car.winter.snow.windshield = 4.75;
         }
         let (eye, aim, fov) = match name {
             "dome" | "dark" => (Vec3::from(def.eye), Vec3::new(-0.25, 0.74, -1.42), 70.),
@@ -171,7 +181,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
         }
         eprintln!(
             "{second}s deposit {:.3} glass {:.3}",
-            car.winter.deposit, car.winter.glass_snow
+            car.winter.snow.roof, car.winter.snow.windshield
         );
         for (view, eye, aim, fov) in [
             (
@@ -269,7 +279,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
         };
         gfx.draw(&frame, None)?;
         gfx.draw(&frame, Some(&output.join(format!("fast-{second:02}.png"))))?;
-        eprintln!("217 km/h {second}s deposit {:.3}", fast.winter.deposit);
+        eprintln!("217 km/h {second}s deposit {:.3}", fast.winter.snow.roof);
     }
     let mut previous = [0., 0.];
     for second in [0, 4, 15, 45] {

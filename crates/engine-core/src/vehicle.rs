@@ -307,7 +307,7 @@ impl Car {
         let mut dominant_load = 0.;
         let (stiffness, damping) = self.setup.springs();
         let lift = self.setup.lift();
-        self.winter.advance(w, speed, dt);
+        self.winter.tick_tracks(dt);
         for part in self.loose.iter_mut().flatten() {
             part.advance(dt, w);
         }
@@ -436,6 +436,12 @@ impl Car {
             pitch_t += def.cg_height * a;
             roll_t += def.cg_height * b;
         }
+        // Relative airflow follows the same world direction as the flakes.
+        // Sample all four contacts after the current tyre solve.
+        let air = self.rot().conjugate() * (Vec3::new(w.wind, 0., 0.25) - self.vel);
+        self.winter
+            .snow
+            .advance(w, air, speed, &self.wheels, def.radius, dt);
         // Progressive bump rubbers resist large body angles. An anti-roll
         // couple is internal to the axle, never extra vertical tyre load.
         let travel = self.roll.abs();

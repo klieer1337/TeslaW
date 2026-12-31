@@ -133,6 +133,10 @@ pub(crate) struct Globals {
     cabin_sources: [[f32; 4]; 4],
     equipment: [f32; 4],
     winter: [f32; 4],
+    accumulation: [f32; 4],
+    flanks: [f32; 4],
+    road_spray: [f32; 4],
+    reverse_spray: [f32; 4],
     fittings: [f32; 4],
     panels: [[f32; 4]; 2],
     rims: [[f32; 4]; 4],
@@ -431,6 +435,8 @@ impl Frame<'_> {
             )
             .to_cols_array();
         }
+        let snow = car.winter.snow;
+        let visible = engine_core::BodySnow::visible;
         let w = self.weather;
         let (sun, radiance) = lighting(w);
         let light = |range| shadow_matrix(car.pos, sun, range, self.shadows).to_cols_array();
@@ -472,7 +478,7 @@ impl Frame<'_> {
                 if self.lights { self.optics.high } else { 0. },
                 self.optics.mist,
                 self.optics.heat,
-                car.winter.glass_snow,
+                snow.glass_snow(),
             ],
             signals,
             cabin_sources: cabin_sources(self),
@@ -482,8 +488,19 @@ impl Frame<'_> {
                 self.customization.tires as f32,
                 self.customization.trim as f32,
             ],
+            // The depth of compact road spray is scaled separately from
+            // fresh powder. Arches and sills saturate long before the roof.
+            accumulation: [snow.hood, snow.deck, snow.ends[0], snow.ends[1]].map(visible),
+            flanks: [
+                visible(snow.sides[0] * 1.17),
+                visible(snow.sides[1] * 1.17),
+                0.,
+                0.,
+            ],
+            road_spray: snow.spray.map(|d| visible(3.2 * d)),
+            reverse_spray: snow.reverse.map(|d| visible(3.2 * d)),
             winter: [
-                car.winter.deposit,
+                visible(snow.roof),
                 road::bank_scale(w.cover),
                 self.optics.dome,
                 car.winter.buried,

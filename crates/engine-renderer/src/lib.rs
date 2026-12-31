@@ -473,8 +473,8 @@ impl Renderer {
         // target is allocated until the driver actually sees a wet windshield.
         let eye = f.car.body().conjugate() * (f.camera.eye - f.car.pos);
         let to_glass = f.car.body() * glam::Vec3::new(0., 1.16, -0.73) + f.car.pos - f.camera.eye;
-        let wet_glass =
-            f.car.winter.glass_snow > 0.003 || (f.weather.temp > 0. && f.weather.precip > 0.01);
+        let wet_glass = f.car.winter.snow.glass_snow() > 0.003
+            || (f.weather.temp > 0. && f.weather.precip > 0.01);
         let film = f.effects > 0
             && wet_glass
             && (in_cabin

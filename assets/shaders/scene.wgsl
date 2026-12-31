@@ -15,7 +15,9 @@ struct Globals {
     water:vec4f,
     wipe:vec4f, exposure:vec4f, arcs:array<vec4f,2>, cut:vec4f, curve:array<vec4f,12>, rest:array<vec4f,25>,
     optics:vec4f, signals:array<vec4f,6>, cabin_sources:array<vec4f,4>,
-    equipment:vec4f, winter:vec4f, fittings:vec4f, panels:array<vec4f,2>,
+    equipment:vec4f, winter:vec4f,
+    accumulation:vec4f, flanks:vec4f, road_spray:vec4f, reverse_spray:vec4f,
+    fittings:vec4f, panels:array<vec4f,2>,
     rims:array<vec4f,4>, hubs:array<vec4f,4>,
     glass_origin:array<vec4f,6>, glass_repeat:array<vec4f,6>,
 }
@@ -57,7 +59,11 @@ fn scene(v:Vertex)->Vary{
     if v.props.z==23. { return blade(v); }
     var p=v.p;var n=v.n;
     var object=v.p;
-    if(v.props.z==9.){object-=g.wheels[u32(v.props.w)-1u].xyz;}
+    var uv=v.uv;
+    if(v.props.z==9.){
+        uv.x=v.props.w-1.;
+        object-=g.wheels[u32(uv.x)].xyz;
+    }
     var props=v.props;var rgb=v.rgb;
     if(v.props.z<10.){
         var bone=u32(v.props.w);
@@ -172,7 +178,7 @@ fn scene(v:Vertex)->Vary{
             p+=vec3f(x,rope_height(x),0.);
         }
     }
-    return Vary(g.relative_vp*vec4f(p,1.),p,n,rgb,props,v.uv,object);
+    return Vary(g.relative_vp*vec4f(p,1.),p,n,rgb,props,uv,object);
 }
 @vertex fn vs(v:Vertex)->Vary{return scene(v);}
 @vertex fn depth0(v:Vertex)->@builtin(position) vec4f{return g.near_sun*vec4f(scene(v).p+g.car.xyz,1.);}
@@ -382,6 +388,52 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
     return clamp((0.07+0.43*flecks)*(1.-exp2(-8.*load))+
         cover*smoothstep(0.,0.22,load),0.,1.);
 }
+// Body-local snow. A spray fan climbs behind each tyre, settles along
+// the rocker, and leaves a compact ridge on the rolled wheel arch.
+fn thrown_snow(p:vec3f,axle:u32,side:u32,grain:f32,swirl:f32)->f32{
+    let id=side+axle;
+    let q=p.yz-g.wheels[id].yz;
+    let range_z=abs(q.y);
+    let load=select(g.reverse_spray[id],g.road_spray[id],q.y>0.);
+    let packed=max(g.road_spray[id],g.reverse_spray[id]);
+    let lip=1.-smoothstep(0.39,0.55,length(q)+0.085*(grain-0.5)+0.051*(swirl-0.5));
+    let after=smoothstep(0.23,0.52,range_z)*(1.-smoothstep(0.57,2.95,range_z));
+    let height=p.y+(swirl-0.5)*0.26+(grain-0.5)*0.22;
+    let reach=0.46+0.29*min(1.,range_z*0.88);
+    let sill=1.-smoothstep(0.20,0.43,height);
+    let streak=1.-smoothstep(0.16,reach,height);
+    return max(0.97*packed*lip,load*after*max(0.87*sill,streak));
+}
+
+// x = fresh crystals, y = road spray. Project detail onto the facing
+// panel so the noise does not stretch into vertical bands on doors.
+fn body_snow(p:vec3f,n:vec3f,grain:f32)->vec2f{
+    let right=select(0u,1u,p.x>0.);
+    let side=smoothstep(0.54,0.84,abs(p.x));
+    let end=smoothstep(1.69,2.21,abs(p.z));
+    let hood=1.-smoothstep(-1.32,-0.59,p.z);
+    let top=mix(mix(g.winter.x,g.accumulation.y,smoothstep(0.79,1.94,p.z)),g.accumulation.x,hood);
+    let up=dot(n,g.models[0][1].xyz);
+    let cover=smoothstep(0.15,0.87,up+(grain-0.5)*0.36)*smoothstep(0.13,0.63,p.y);
+    let upper=cover*settled_snow(p,top,grain);
+    let plane=vec2f(p.z+sign(p.z)*(0.94-abs(p.x))*end,p.y);
+    let field=noise(plane*vec2f(5.1,13.4)+4.79*sign(p.x));
+    let swirl=noise(plane*vec2f(17.,62.)+vec2f(p.y*23.,-abs(p.z)*9.));
+    let spray=max(thrown_snow(p,0u,right,grain,field),thrown_snow(p,2u,right,grain,field));
+    let wake=select(g.reverse_spray[right],g.road_spray[2u+right],p.z>0.);
+    let rear=end*wake*0.68*(1.-smoothstep(0.23,0.86,p.y+0.26*(field-0.5)));
+    let band=max(side*spray,rear);
+    let speck=grain*0.48+swirl*0.32+field*0.20;
+    let grime=smoothstep(0.,0.29,band)*smoothstep(0.50,0.92,speck+band*0.57);
+    let windward=g.flanks[right]*side*(0.39+field*0.75+0.19*swirl);
+    let frontal=select(g.accumulation.z,g.accumulation.w,p.z>0.)*end;
+    let drift=max(windward,frontal);
+    let ridge=1.-smoothstep(0.,0.105,abs(p.y-(0.89+0.05*p.z)));
+    let air=settled_snow(vec3f(plane.x,0.,plane.y),drift,grain)
+        *(0.28+0.37*field+0.23*ridge)*max(side,end);
+    return vec2f(max(upper,air),grime*(1.-upper));
+}
+
 @fragment fn surface(i:Vary)->@location(0) vec4f{
     // Interpolate position before adding the world origin. Screen-space
     // derivatives must be measured here, especially on leather and paint.
@@ -664,6 +716,12 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
         base*=0.63+rubber.b+0.39*rim-0.57*cut;
         rough=0.76+0.34*(rubber.a-0.5)-rim*0.18;
         n=bump(n,i.p,0.0009*rubber.b+0.0006*rim-0.0026*cut);
+        if i.props.w==0. {
+            let id=u32(clamp(round(i.uv.x),0.,3.));
+            let packed=max(g.road_spray[id],g.reverse_spray[id]);
+            let speck=packed*smoothstep(0.40,0.77,rubber.b+0.23*cut)*shoulder;
+            base=mix(base,vec3f(0.54,0.59,0.64),speck*0.81);
+        }
         if compound>0.5 {
             let line=1.-smoothstep(0.001,0.003,abs(radius-0.305));
             let ink=select(vec3f(0.24,0.3,0.35),vec3f(0.41,0.38,0.29),compound>1.5);
@@ -698,7 +756,10 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
         let scatter=material_tex(i.object*3.5,0);
         let arch=abs(abs(i.object.z)-abs(g.wheels[0].z));
         let skirt=1.-smoothstep(0.16,0.64,i.object.y-0.27*(spray_map.a-0.5)-0.18*(1.-smoothstep(0.25,0.75,arch)));
-        let dust=select(g.air.w,g.winter.x,car_id==0u);
+        let index=select(0u,1u,i.object.x>0.);
+        let road_dust=max(max(g.road_spray[index],g.road_spray[index+2u]),
+                          max(g.reverse_spray[index],g.reverse_spray[index+2u]));
+        let dust=select(g.air.w,road_dust,car_id==0u);
         let salt=skirt*smoothstep(0.24,0.73,0.52*spray_map.b+0.49*scatter.b)*(0.11+0.74*dust);
         base=mix(base,vec3f(0.31,0.305,0.29),salt);
         metal=0.49-0.34*salt;
@@ -714,13 +775,15 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
         let clearcoat=select(environment(reflected,0.075),local.rgb,use_probe);
         glow+=clearcoat*coat*(1.-salt);
         ao*=0.42+0.58*smoothstep(0.18,0.92,i.object.y);
-        if car_id==0u && g.winter.x>0.001 {
-            let up=dot(n,g.models[0][1].xyz);
-            let coverage=smoothstep(0.2,0.86,up)*smoothstep(0.45,0.84,i.object.y);
-            let powder=coverage*settled_snow(i.object,g.winter.x,0.6*spray_map.b+0.4*scatter.b);
-            base=mix(base,vec3f(0.78,0.84,0.91)*(0.86+0.29*spray_map.b),powder);
+        if car_id==0u && (g.winter.x>0.0001 || dust>0.0001 || any(g.accumulation>vec4f(0.0001)) || g.flanks[index]>0.0001) {
+            let layer=body_snow(i.object,n,0.6*spray_map.b+0.4*scatter.b);
+            let fresh=vec3f(0.78,0.84,0.91)*(0.86+0.29*spray_map.b);
+            let slush=mix(vec3f(0.36,0.38,0.41),fresh,smoothstep(0.23,0.73,scatter.b));
+            let powder=clamp(layer.x+layer.y,0.,1.);
+            base=mix(mix(base,slush,layer.y),fresh,layer.x);
             rough=mix(rough,0.93,powder);metal*=1.-powder;glow*=1.-powder;
             local.a*=1.-powder;
+            n=bump(n,i.p,0.00085*powder);
         }
         if(damaged(car_id)){
             let wear=abrasion(i.object,car_id);
@@ -740,7 +803,8 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
         if use_probe {local=vec4f(probe_light(i.p,reflected,0.06),0.94);}
         glow=select(environment(reflected,0.07),local.rgb,use_probe)
             *(0.22+fres*0.68+select(0.,0.098,exterior)+0.66*drops);
-        if car_id==0u && pane>=4. && g.winter.x>0.001 {
+        let exposed_side=g.flanks[select(0u,1u,i.object.x>0.)];
+        if car_id==0u && pane>=4. && max(g.winter.x,exposed_side)>0.001 {
             // Trace the lower seal where meltwater collects on side glass.
             let uv=i.object.zy;
             let pits=material_tex(i.object*vec3f(2.6,3.8,2.6),1);
@@ -750,7 +814,10 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
             let inset=0.042*(pits.b-0.4)+0.016*noise(uv*16.);
             let sill=1.-smoothstep(0.01,0.136,uv.y-lower-inset);
             let edge=1.-smoothstep(0.,0.047,min(upper,pillar)-inset);
-            let frost=max(sill,0.54*edge)*smoothstep(0.,0.59,g.winter.x)*smoothstep(0.2,0.70,pits.b);
+            let deposit=0.46*g.winter.x+0.54*exposed_side;
+            let skirt=max(sill,0.58*edge)*smoothstep(0.,0.52,deposit)*smoothstep(0.2,0.70,pits.b);
+            let drift=settled_snow(vec3f(uv.x,0.,uv.y),exposed_side,pits.b);
+            let frost=max(skirt,drift*0.23);
             alpha=mix(alpha,0.87,frost);
             glow+=g.ambient.rgb*vec3f(0.67,0.8,0.97)*frost;
         }
@@ -761,11 +828,11 @@ fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
             alpha=mix(alpha,0.97,tint);
             glow*=1.-0.77*tint;
             base*=1.-0.74*tint;
-            if (roof || rear) && g.winter.x>0.001 {
+            if (roof || rear) && max(g.winter.x,g.accumulation.y)>0.001 {
                 let skyward=abs(dot(n,g.models[0][1].xyz));
                 let grain=material_tex(i.object*2.7,1).b;
                 let top=smoothstep(1.235,1.335,i.object.y);
-                let mass=g.winter.x*mix(0.72,1.10,top);
+                let mass=mix(g.accumulation.y*0.69,g.winter.x,top);
                 let layer=smoothstep(0.39,0.86,skyward)*settled_snow(i.object,mass,grain);
                 alpha=mix(alpha,0.98,layer);
                 glow*=1.-layer;metal*=1.-layer;
