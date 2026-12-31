@@ -35,11 +35,9 @@ pub struct Game {
     photo: Option<Photo>,
     wipers: engine_core::Wipers,
     audio: Option<Audio>,
-    lights: bool,
-    adaptive_override: Option<bool>,
+    night: crate::night::Night,
     weather: Weather,
-    visibility: features::Visibility,
-    traffic_notice_cooldown: f32,
+    overtake_notice_cooldown: f32,
     frame: usize,
     time: f32,
     last: Instant,
@@ -66,6 +64,7 @@ impl Game {
         smoke: bool,
     ) -> Self {
         let weather = settings.sky();
+        let night = crate::night::Night::new(settings.adaptive_lights, weather);
         let sim = Simulation::new(def.clone(), weather);
         let audio = match Audio::new(&def) {
             Ok(a) => {
@@ -78,6 +77,8 @@ impl Game {
             }
         };
         let now = Instant::now();
+        let mut menu = Menu::new();
+        menu.trim = settings.drivetrain % def.trims.len();
         Self {
             window,
             gfx,
@@ -85,7 +86,7 @@ impl Game {
             config,
             smoke,
             ui_qa: smoke && std::env::args().any(|a| a == "--ui-qa"),
-            menu: Menu::new(),
+            menu,
             keys: HashSet::new(),
             turns: TurnKeys::default(),
             controller: Default::default(),
@@ -100,14 +101,9 @@ impl Game {
             photo: None,
             wipers: Default::default(),
             audio,
-            lights: true,
-            adaptive_override: None,
+            night,
             weather,
-            visibility: features::Visibility {
-                clarity: 1.,
-                defrost: false,
-            },
-            traffic_notice_cooldown: 0.,
+            overtake_notice_cooldown: 0.,
             frame: 0,
             highway_tick: 0,
             frozen_check: None,
@@ -140,12 +136,7 @@ impl Game {
     }
     fn start_drive(&mut self, timed: bool) {
         self.wipers = Default::default();
-        self.adaptive_override = None;
-        self.visibility = features::Visibility {
-            clarity: 1.,
-            defrost: false,
-        };
-        self.traffic_notice_cooldown = 0.;
+        self.overtake_notice_cooldown = 0.;
         self.photo = None;
         self.dragging = false;
         self.sprint = timed.then(|| {
@@ -157,6 +148,7 @@ impl Game {
         } else {
             self.settings.sky()
         };
+        self.night = crate::night::Night::new(self.settings.adaptive_lights, self.weather);
         self.sim = Simulation::new(self.def.clone(), self.weather);
         self.rig.reset();
         self.menu.paused = false;
@@ -171,6 +163,7 @@ impl Game {
         self.photo = None;
         self.sprint = None;
         self.weather = self.settings.sky();
+        self.night = crate::night::Night::new(self.settings.adaptive_lights, self.weather);
         self.sim = Simulation::new(self.def.clone(), self.weather);
         self.menu.paused = false;
         self.menu.go(page);
@@ -232,6 +225,8 @@ impl Game {
     pub fn zoom(&mut self, lines: f32) {
         if let Some(photo) = &mut self.photo {
             photo.zoom(lines);
+        } else if self.menu.workshop {
+            self.menu.inspection.zoom(lines);
         } else if let Some(row) = self.slider_row() {
             self.settings
                 .edit(self.menu.tab, row, lines.round().clamp(-8., 8.) as i32);
@@ -244,6 +239,8 @@ impl Game {
     pub fn center_view(&mut self) {
         if let Some(photo) = &mut self.photo {
             photo.reset();
+        } else if self.menu.workshop {
+            self.menu.inspection.reset();
         } else if self.menu.tab == 3
             && let Some(row) = self.slider_row()
         {
@@ -269,7 +266,11 @@ impl Game {
         }
         if self.dragging && matches!(self.menu.page, Page::Garage | Page::Paused) {
             let (dx, dy) = self.camera_input(x - self.mouse[0], y - self.mouse[1]);
-            self.rig.drag_menu(dx, dy, self.menu.page == Page::Paused);
+            if self.menu.workshop {
+                self.menu.inspection.drag(dx, dy);
+            } else {
+                self.rig.drag_menu(dx, dy, self.menu.page == Page::Paused);
+            }
         }
         self.mouse = [x, y];
         if self.menu.page != Page::Drive && !self.dragging && !self.menu.waiting {
@@ -298,6 +299,11 @@ impl Game {
             && crate::ui::contains(self.menu.language_rect(), self.mouse)
         {
             self.toggle_language();
+            return;
+        }
+        if let Some(workshop) = self.menu.garage_tab_at(self.mouse) {
+            self.menu.switch_garage(workshop);
+            self.sound();
             return;
         }
         if let Some(paint) = self.menu.swatch(x, y) {
@@ -362,6 +368,14 @@ impl Game {
                 self.menu.paused = false;
                 self.menu.go([Garage, Settings, About][i]);
             }
+            Garage if self.menu.workshop => {
+                if let Some(part) = Part::ALL.get(i) {
+                    part.change(&mut self.settings, d);
+                    self.save();
+                } else {
+                    self.menu.switch_garage(false);
+                }
+            }
             Garage => match i {
                 0 => {
                     self.settings.paint =
@@ -369,8 +383,11 @@ impl Game {
                     self.save();
                 }
                 1 => {
-                    self.menu.trim =
-                        (self.menu.trim as i32 + d).rem_euclid(self.def.trims.len() as i32) as usize
+                    self.menu.trim = (self.menu.trim as i32 + d)
+                        .rem_euclid(self.def.trims.len() as i32)
+                        as usize;
+                    self.settings.drivetrain = self.menu.trim;
+                    self.save();
                 }
                 _ => self.start_drive(i == 3),
             },
@@ -383,6 +400,16 @@ impl Game {
                 }
                 let s = &mut self.settings;
                 s.edit(self.menu.tab, i, d);
+                if (self.menu.tab, i) == (3, 12) {
+                    self.night.set_mode(
+                        if s.adaptive_lights {
+                            crate::night::Beam::Auto
+                        } else {
+                            crate::night::Beam::Low
+                        },
+                        self.weather,
+                    );
+                }
                 if self.menu.tab == 0 {
                     if i == 0 && s.full {
                         s.full = false;
@@ -432,7 +459,7 @@ impl Game {
         if self.menu.page == Drive && k == F2 && !self.settings.binds.contains(&F2) {
             self.turns = TurnKeys::default();
             self.rig.dragging_view(false);
-            self.photo = Some(Photo::new(self.weather, self.lights));
+            self.photo = Some(Photo::new(self.weather, self.night.lit));
             return;
         }
         if !self.keys.insert(k) {
@@ -454,6 +481,12 @@ impl Game {
             }
             return;
         }
+        if k == F1 && self.menu.page == Drive {
+            self.settings.hud.visible ^= true;
+            self.menu.clear_notice();
+            self.save();
+            return;
+        }
         if k == F3 {
             self.menu.show_stats ^= true;
             return;
@@ -470,14 +503,31 @@ impl Game {
         if self.menu.page == Drive {
             match self.settings.binds.iter().position(|v| *v == k) {
                 Some(2 | 3) => self.turns.press(k),
-                Some(5) => {
-                    self.lights ^= true;
-                    self.adaptive_override = Some(self.lights);
-                    self.menu.notify(
-                        Icon::Light,
-                        "Lights",
-                        if self.lights { "On" } else { "Off" },
-                    );
+                Some(5) => self
+                    .night
+                    .power(self.settings.adaptive_lights, self.weather),
+                Some(13) => self
+                    .night
+                    .cycle(self.settings.adaptive_lights, self.weather),
+                Some(i @ 14..=16) => {
+                    use crate::night::Signal::*;
+                    self.night
+                        .indicate([Left, Right, Hazard][i - 14], self.sim.car());
+                    if let Some(a) = &mut self.audio {
+                        a.relay(
+                            self.settings.volume,
+                            self.night.optics.blink.contains(&true),
+                            self.rig.mode == 1,
+                        );
+                    }
+                }
+                Some(17) => {
+                    self.night.heating ^= true;
+                    self.sound();
+                }
+                Some(18) => {
+                    self.night.dome_on ^= true;
+                    self.sound();
                 }
                 Some(11) => {
                     self.wipers.cycle();
@@ -508,6 +558,10 @@ impl Game {
             F1 if self.menu.page == Settings => self.toggle_language(),
             ArrowUp | KeyW => self.menu.nav(-1),
             ArrowDown | KeyS => self.menu.nav(1),
+            Tab if self.menu.page == Garage => {
+                self.menu.switch_garage(!self.menu.workshop);
+                self.sound();
+            }
             Tab if self.menu.page == Settings => {
                 self.menu.select_tab((self.menu.tab + 1) % TABS.len());
             }
@@ -1040,11 +1094,25 @@ impl Game {
                 Weather::new(target, self.weather.hour, s.snow as f32 / 10.),
             );
         }
-        if s.adaptive_lights && self.adaptive_override.is_none() {
-            self.lights = features::wants_headlights(
-                self.weather,
-                self.sim.car().speed(),
-                &self.sim.drivers(),
+        let last = self.night.optics.blink;
+        let level = match self.wipers.mode() {
+            engine_core::WiperMode::Off => -0.3,
+            engine_core::WiperMode::Auto => 0.,
+            engine_core::WiperMode::Intermittent => 0.25,
+            engine_core::WiperMode::Frequent => 0.5,
+            engine_core::WiperMode::Slow => 0.75,
+            engine_core::WiperMode::Fast => 1.,
+        };
+        self.night.optics.stalk += (level - self.night.optics.stalk) * (1. - (-dt * 12.).exp());
+        self.night
+            .update(dt, self.weather, self.sim.car(), &self.sim.drivers());
+        if self.night.optics.blink != last
+            && let Some(audio) = &mut self.audio
+        {
+            audio.relay(
+                s.volume,
+                self.night.optics.blink.contains(&true),
+                self.rig.mode == 1,
             );
         }
         let input = if self.benchmark.is_some() {
@@ -1067,14 +1135,12 @@ impl Game {
             self.turns.consumed();
         }
         let car = self.sim.car();
-        self.visibility = features::cabin_visibility(self.weather, car.speed(), self.wipers);
-        self.traffic_notice_cooldown = (self.traffic_notice_cooldown - dt).max(0.);
-        if self.traffic_notice_cooldown <= 0.
-            && let Some(alert) = features::traffic_alert(car, &self.sim.drivers())
+        self.overtake_notice_cooldown = (self.overtake_notice_cooldown - dt).max(0.);
+        if self.overtake_notice_cooldown <= 0.
+            && features::nearby_overtake(car, &self.sim.drivers())
         {
-            let (name, value) = alert.text();
-            self.menu.notify(Icon::Warning, name, value);
-            self.traffic_notice_cooldown = 4.5;
+            self.menu.notify(Icon::Warning, "Passing", "Overtaking");
+            self.overtake_notice_cooldown = 4.5;
         }
         self.displayed_kw += (car.battery_kw - self.displayed_kw) * (1. - (-dt * 9.).exp());
         if let Some(run) = &mut self.sprint
@@ -1135,6 +1201,13 @@ impl Game {
         let name = if self.benchmark.is_some() {
             if self.frame == 0 {
                 self.menu.go(Drive);
+                if std::env::args().any(|a| a == "--night") {
+                    self.settings.hour = 23;
+                    self.settings.weather = 6;
+                    self.weather = self.settings.sky();
+                    self.rig.mode = 1;
+                    eprintln!("Night benchmark | cockpit | snowstorm");
+                }
                 self.settings.vsync = false;
             }
             if self.frame == WARMUP {
@@ -1156,6 +1229,7 @@ impl Game {
             return Ok(());
         }
         self.menu.tick(dt);
+        self.sim.equip(self.settings.customization());
         let garage = self.menu.page == Garage;
         let s = &self.settings;
         let cap = CAPS[s.cap];
@@ -1165,10 +1239,15 @@ impl Game {
             now + std::time::Duration::from_secs_f32(1. / cap as f32)
         };
         if garage {
-            self.rig.orbit += (self.keys.contains(&KeyCode::KeyE) as i32
+            let turn = (self.keys.contains(&KeyCode::KeyE) as i32
                 - self.keys.contains(&KeyCode::KeyQ) as i32) as f32
                 * dt
                 * 1.6;
+            if self.menu.workshop {
+                self.menu.inspection.orbit(turn);
+            } else {
+                self.rig.orbit += turn;
+            }
         }
         if self.menu.page == Paused {
             let turn = self.keys.contains(&KeyCode::KeyE) as i32
@@ -1190,6 +1269,9 @@ impl Game {
         let traffic = if on_road { drivers.as_slice() } else { &[] };
         let camera = if let Some(photo) = &mut self.photo {
             photo.view(car, traffic, dt)
+        } else if self.menu.workshop {
+            self.menu
+                .workshop_view(car, &self.def, size.width as f32 / size.height as f32, dt)
         } else if self.menu.page == Paused {
             self.rig
                 .inspect(car, size.width as f32 / size.height as f32)
@@ -1255,13 +1337,12 @@ impl Game {
                     traffic,
                     weather: self.weather,
                     fps: self.fps,
-                    lights: self.lights,
-                    visibility: self.visibility.clarity,
+                    night: &self.night,
                     sprint: self.sprint.as_ref(),
                 },
             );
         }
-        if drive && self.photo.is_none() {
+        if drive && self.photo.is_none() && s.hud.visible && s.hud.notices {
             self.menu.driving_status(
                 &mut self.gfx.ui,
                 s.language,
@@ -1276,9 +1357,23 @@ impl Game {
             drivers: traffic,
             vehicle: &self.def,
             time: self.time,
-            weather: self.photo.as_ref().map_or(self.weather, |p| p.weather),
+            // Neutral daylight for material comparison, only in the workshop.
+            weather: if self.menu.workshop {
+                Weather::new(1, 13., 0.)
+            } else {
+                self.photo.as_ref().map_or(self.weather, |p| p.weather)
+            },
             color: PAINT[s.paint].1,
-            lights: self.photo.as_ref().map_or(self.lights, |p| p.lights),
+            customization: s.customization(),
+            lights: self
+                .photo
+                .as_ref()
+                .map_or(!on_road || self.night.lit, |p| p.lights),
+            optics: if on_road {
+                self.night.optics
+            } else {
+                Default::default()
+            },
             shadows: s.shadows,
             reflections: s.reflections,
             textures: s.textures,
@@ -1310,7 +1405,7 @@ impl Game {
         {
             bench.record(delta, now.elapsed().as_secs_f32());
             if self.frame + 1 == WARMUP + COUNT {
-                bench.finish(self.gfx.profile(), car);
+                bench.finish(&self.gfx, car);
                 self.quit = true;
             }
         }

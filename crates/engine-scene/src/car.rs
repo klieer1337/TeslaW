@@ -133,6 +133,29 @@ pub fn load_car(file: &Path, def: &Definition) -> Result<(Mesh, Mesh)> {
         !body.indices.is_empty() && !glass.indices.is_empty(),
         "Missing body or glass"
     );
+    interior::panes(&mut glass.vertices, &glass.indices);
+    // The source has a narrow rolled inner lip with only 8 mm above
+    // the tyre. Shape both skins once, before LOD generation and cutting
+    // the bumpers. Keep the clearance fixed through suspension movement.
+    for v in body.vertices.iter_mut().chain(&mut glass.vertices) {
+        let [x, y, z] = v.p;
+        if v.props[3] != 0. || x.abs() < 0.67 || y < 0.20 {
+            continue;
+        }
+        let hub = def.hub(if z > 0. { 2 } else { 0 });
+        let radial = Vec3::new(0., y - hub.y, z - hub.z);
+        let r = radial.length();
+        if !(0.33..0.54).contains(&r) {
+            continue;
+        }
+        let dir = radial / r;
+        let side = ((x.abs() - 0.67) / 0.065).clamp(0., 1.);
+        let top = dir.y.clamp(0., 1.);
+        let rise = (0.018 + top * (engine_core::BUMP_STOP - 0.012)) * (0.54 - r) / 0.175
+            * side
+            * ((y - 0.20) / 0.12).clamp(0., 1.);
+        v.p = (Vec3::from(v.p) + dir * rise).into();
+    }
     Ok((body, glass))
 }
 
@@ -171,6 +194,15 @@ mod tests {
                         .all(|&i| a.body.vertices[i as usize].props[3] == id)
                 );
             }
+        }
+        let mut panes = [0usize; 6];
+        for v in &a.glass.vertices {
+            panes[v.uv[1] as usize] += 1;
+        }
+        assert_eq!(panes[1..], [389, 261, 490, 378, 126]);
+        for tri in a.glass.indices.as_chunks::<3>().0 {
+            let [a, b, c] = tri.map(|i| a.glass.vertices[i as usize].uv[1]);
+            assert!(a == b && b == c);
         }
         assert!(a.tree.width() >= 1024);
     }

@@ -282,6 +282,8 @@ impl Inspector {
             weather,
             time: 2.5,
             color: [0.54, 0.58, 0.62],
+            customization: Default::default(),
+            optics: Default::default(),
             lights: true,
             shadows: 2,
             reflections: self.mode == Mode::Lit,

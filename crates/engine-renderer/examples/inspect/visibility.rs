@@ -53,6 +53,8 @@ pub(super) fn check(gfx: &mut Renderer, def: &Definition, dir: &Path) -> Result<
                 weather,
                 time: 2.1 + j as f32 * 0.47,
                 color: [0.54, 0.58, 0.62],
+                customization: Default::default(),
+                optics: Default::default(),
                 lights: true,
                 reflections: true,
                 textures: true,

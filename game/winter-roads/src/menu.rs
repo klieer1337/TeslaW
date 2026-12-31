@@ -1,4 +1,5 @@
 mod damage;
+mod garage;
 mod hud;
 mod options;
 mod route;
@@ -201,8 +202,7 @@ pub struct Dashboard<'a> {
     pub kw: f32,
     pub traffic: &'a [Driver],
     pub weather: Weather,
-    pub lights: bool,
-    pub visibility: f32,
+    pub night: &'a crate::night::Night,
     pub fps: f32,
     pub sprint: Option<&'a Sprint>,
 }
@@ -211,6 +211,8 @@ pub struct Menu {
     pub page: Page,
     pub selected: usize,
     pub trim: usize,
+    pub workshop: bool,
+    pub inspection: garage::Inspection,
     pub tab: usize,
     pub paused: bool,
     pub waiting: bool,
@@ -359,7 +361,7 @@ impl Menu {
             || (self.page == Page::Garage && x < self.left() + COLUMN - 38.)
     }
     pub fn swatch(&self, x: f32, y: f32) -> Option<usize> {
-        if self.page != Page::Garage {
+        if self.page != Page::Garage || self.workshop {
             return None;
         }
         (0..PAINT.len()).find(|&i| contains(self.chip_rect(i), [x, y]))
@@ -374,7 +376,8 @@ impl Menu {
     }
     fn row_height(&self) -> f32 {
         match self.tab {
-            2 => 37.,
+            2 => 25.4,
+            HUD_TAB => 50.,
             // Gameplay has one compact assist row more than the original
             // profile. Keep the whole tab inside the 648 px safe area.
             3 => 36.,
@@ -387,11 +390,18 @@ impl Menu {
         let (y, w, h) = match self.page {
             Page::Main => (320. + n * 60., COLUMN, 54.),
             Page::Paused => (273. + n * 60., COLUMN, 54.),
+            Page::Garage if self.workshop => {
+                if i < Part::ALL.len() {
+                    (216. + n * 66., COLUMN, 64.)
+                } else {
+                    (562., COLUMN, 56.)
+                }
+            }
             Page::Garage => match i {
                 0 => (209., COLUMN, 114.),
                 1 => (337., COLUMN, 72.),
-                2 => (480., COLUMN, 58.),
-                _ => (550., COLUMN, 62.),
+                2 => (453., COLUMN, 68.),
+                _ => (535., COLUMN, 70.),
             },
             Page::Settings => (
                 SETTINGS_Y + self.row_height() * n,
@@ -412,6 +422,8 @@ impl Menu {
         self.selected = 0;
         self.waiting = false;
         self.page = p;
+        self.workshop = false;
+        self.inspection = Default::default();
         if p == Page::Drive {
             self.paused = false;
         }
@@ -431,6 +443,7 @@ impl Menu {
                 self.go(Paused);
             }
             Paused => self.go(Drive),
+            Garage if self.workshop => self.switch_garage(false),
             Settings if self.paused => self.go(Paused),
             _ => self.go(Main),
         }
@@ -439,6 +452,7 @@ impl Menu {
         match self.page {
             Page::Settings => ROWS[self.tab].len(),
             Page::About => 1,
+            Page::Garage if self.workshop => Part::ALL.len() + 1,
             Page::Garage => 4,
             Page::Finish => 2,
             Page::Drive => 0,
@@ -449,6 +463,12 @@ impl Menu {
         self.selected = (self.selected as i32 + d).rem_euclid(self.count() as i32) as usize;
     }
     pub fn bind(&mut self, s: &mut Settings, key: KeyCode) {
+        if matches!(
+            key,
+            KeyCode::Escape | KeyCode::F1 | KeyCode::F3 | KeyCode::F12
+        ) {
+            return;
+        }
         if let Some(idx) = s.binds.iter().position(|k| *k == key) {
             s.binds.swap(idx, self.selected);
         } else {
@@ -457,8 +477,15 @@ impl Menu {
         self.waiting = false;
     }
 
+    pub fn clear_notice(&mut self) {
+        self.driving_notice = None;
+    }
+
     pub fn draw(&self, c: &mut Canvas, s: &Settings, d: &Definition, dash: Dashboard<'_>) {
         use Page::*;
+        if self.page == Drive && !s.hud.visible {
+            return;
+        }
         if self.page != Drive {
             self.backdrop(c);
         }

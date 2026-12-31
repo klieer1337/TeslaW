@@ -46,7 +46,7 @@ pub fn apply_borderless(window: &Window, enabled: bool) -> Result<()> {
                     | windows_sys::Win32::UI::WindowsAndMessaging::WS_MAXIMIZEBOX as i32
                     | windows_sys::Win32::UI::WindowsAndMessaging::WS_SYSMENU as i32)
         } else {
-            WS_OVERLAPPEDWINDOW as i32
+            GetWindowLongW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW as i32
         };
         SetWindowLongW(hwnd, GWL_STYLE, style);
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);

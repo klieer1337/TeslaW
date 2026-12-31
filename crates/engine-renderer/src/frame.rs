@@ -58,6 +58,18 @@ impl View {
             )
     }
 }
+/// Continuous optical state and the two independent lamp circuits.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Optics {
+    pub high: f32,
+    pub blink: [bool; 2],
+    pub mist: f32,
+    pub heat: f32,
+    pub dome: f32,
+    pub lever: f32,
+    pub stalk: f32,
+}
+
 pub struct Frame<'a> {
     pub camera: View,
     pub car: &'a Car,
@@ -68,6 +80,8 @@ pub struct Frame<'a> {
     pub weather: Weather,
     pub color: [f32; 3],
     pub lights: bool,
+    pub optics: Optics,
+    pub customization: engine_core::Customization,
     pub shadows: u8,
     pub reflections: bool,
     pub textures: bool,
@@ -90,7 +104,7 @@ pub(crate) struct Globals {
     car: [f32; 4],
     ahead: [f32; 4],
     prefs: [f32; 4],
-    models: [[f32; 16]; 18],
+    models: [[f32; 16]; 22],
     motion: [f32; 4],
     wheels: [[f32; 4]; 4],
     traffic: [[f32; 4]; 5],
@@ -102,24 +116,36 @@ pub(crate) struct Globals {
     drift: [f32; 4],
     scrape: [f32; 4],
     light: Light,
-    lamps: [[f32; 16]; 2],
+    pub(super) lamps: [[f32; 16]; 2],
     pub(super) lamp_state: [f32; 4],
-    relative_vp: [f32; 16],
+    pub(super) relative_vp: [f32; 16],
     pub(super) chimneys: [[f32; 4]; 12],
     pub(super) probe_origins: [[f32; 4]; 6],
     water: [f32; 4],
     wipe: [f32; 4],
+    exposure: [f32; 4],
     arcs: [[f32; 4]; 2],
     cut: [f32; 4],
     curve: [[f32; 4]; 12],
     rest: [[f32; 4]; 25],
+    optics: [f32; 4],
+    signals: [[f32; 4]; 6],
+    cabin_sources: [[f32; 4]; 4],
+    equipment: [f32; 4],
+    winter: [f32; 4],
+    fittings: [f32; 4],
+    panels: [[f32; 4]; 2],
+    rims: [[f32; 4]; 4],
+    hubs: [[f32; 4]; 4],
+    glass_origin: [[f32; 4]; 6],
+    glass_repeat: [[f32; 4]; 6],
 }
 
 // Use car-relative coordinates for both shadow rasterization and lookup.
 // The two lenses remain separated even kilometres away from the origin.
 fn lamp_projection(body: Quat, side: f32) -> Mat4 {
     let lens = Vec3::new(side * 0.655, 0.69, -2.23);
-    Mat4::perspective_rh(0.47, 3.2, 0.18, 123.)
+    Mat4::perspective_rh(0.47, 3.2, 0.18, 176.)
         * Mat4::from_rotation_x(0.052)
         * Mat4::from_translation(-lens)
         * Mat4::from_quat(body.conjugate())
@@ -206,7 +232,78 @@ fn lighting(w: Weather) -> (Vec3, Light) {
         },
     )
 }
+// Reduce the moving lights to two roadside lamps and the two strongest
+// pairs of headlights. Coordinates stay in the cabin's local frame.
+fn cabin_sources(f: &Frame) -> [[f32; 4]; 4] {
+    let mut lights = [[0.; 4]; 4];
+    if f.weather.day() >= 1. {
+        return lights;
+    }
+    let to_local = f.car.body().conjugate();
+    for (i, side) in [-1., 1.].into_iter().enumerate() {
+        if let Some(bulb) = engine_scene::roadside_bulb(-f.car.pos.z, side) {
+            let delta = bulb - f.car.pos;
+            let power = (1. - (delta.z / 24.).powi(2)).max(0.).powi(2);
+            lights[i] = (to_local * delta).extend(power).into();
+        }
+    }
+    for driver in f.drivers {
+        let beam = Quat::from_rotation_y(-driver.yaw()) * Vec3::NEG_Z;
+        let delta = driver.pos() + beam * 2.23 + Vec3::Y * 0.69 - f.car.pos;
+        let z = -beam.dot(delta);
+        if !(-2.0..46.).contains(&z) {
+            continue;
+        }
+        let side = beam.cross(Vec3::Y).dot(delta);
+        let width = 3.1 + z * 0.23;
+        let intact = driver.dents.ends[..2]
+            .iter()
+            .map(|v| 1. - ((v - 0.27) / 0.34).clamp(0., 1.))
+            .sum::<f32>()
+            * 0.5;
+        let power = intact * ((z + 2.) / 4.).min(1.) * (1. - (z / 46.).powi(2)).powi(2)
+            / (1. + (side / width).powi(2) + 0.002 * z * z);
+        if power > lights[3][3] {
+            lights[3] = (to_local * delta).extend(power).into();
+            if power > lights[2][3] {
+                lights.swap(2, 3);
+            }
+        }
+    }
+    lights
+}
+
 impl Globals {
+    // Reject only if every corner of the insert is outside one plane.
+    // Re-evaluate on every frame, including a one-frame glance or camera cut.
+    pub(super) fn visible_glass(&self, [min, max]: [Vec3; 2]) -> bool {
+        let clip = (Mat4::from_cols_array(&self.relative_vp)
+            * Mat4::from_cols_array(&self.models[0]))
+        .transpose();
+        let center = ((max + min) * 0.5).extend(1.);
+        let half = ((max - min) * 0.5 + Vec3::splat(0.012)).extend(0.);
+        let w = clip.w_axis;
+        [
+            w + clip.x_axis,
+            w - clip.x_axis,
+            w + clip.y_axis,
+            w - clip.y_axis,
+        ]
+        .iter()
+        .all(|p| p.dot(center) + p.abs().dot(half) >= 0.)
+    }
+
+    pub(super) fn mirror(&self, camera: View, aspect: f32, car: Vec3) -> Self {
+        let mut rear = *self;
+        rear.vp = camera.matrix(aspect).to_cols_array();
+        rear.relative_vp = camera.relative_matrix(aspect, car).to_cols_array();
+        rear.sky_rays = camera.sky_rays(aspect).to_cols_array();
+        rear.eye = camera.eye.extend(self.eye[3]).into();
+        rear.instruments[1..].fill(0.);
+        rear.prefs[2] = 1.7;
+        rear.probe_origins = [[0.; 4]; 6];
+        rear
+    }
     pub(super) fn reflected(&self, projection: Mat4, sky: Mat4, eye: Vec3, car: Vec3) -> Self {
         let mut face = *self;
         face.vp = (projection * Mat4::from_translation(-eye)).to_cols_array();
@@ -230,16 +327,30 @@ impl Frame<'_> {
     pub(crate) fn globals(&self, aspect: f32, imperial: bool) -> Globals {
         let car = self.car;
         let vp = self.camera.matrix(aspect);
-        let mut models = [[0.; 16]; 18];
+        let mut models = [[0.; 16]; 22];
         // Keep the entire articulation local, including suspension and
         // steering pivots. Even a single addition of car.pos loses millimetres.
         let body = Mat4::from_quat(car.body());
         models[0] = body.to_cols_array();
         let translate = Mat4::from_translation;
+        let mut hubs = [[0.; 4]; 4];
         for (i, w) in car.wheels.iter().enumerate() {
             let hub = self.vehicle.hub(i);
-            let pivot =
-                body * translate(hub + Vec3::Y * w.compression) * Mat4::from_rotation_y(-w.steer);
+            // A bent upright tucks the top of the wheel into the well.
+            // Keep the rotor, rim and tyre on the same kingpin.
+            let damage = car.corner_damage(i);
+            let side = hub.x.signum();
+            let compression = w.compression;
+            let camber =
+                side * (0.043 * damage + 0.085 * w.damage.bend + 0.38 * compression.max(0.));
+            let center = car.bent_hub(self.vehicle, i) + Vec3::Y * compression;
+            let floor =
+                (car.body() * center).y - w.loaded_radius(self.vehicle.radius) + w.bump.min(0.015);
+            hubs[i] = center.extend(floor).to_array();
+            let pivot = body
+                * translate(center)
+                * Mat4::from_rotation_y(-w.steer)
+                * Mat4::from_rotation_z(camber);
             models[i + 1] =
                 (pivot * Mat4::from_rotation_x(-w.angle) * translate(-hub)).to_cols_array();
             models[i + 5] = (pivot * translate(-hub)).to_cols_array();
@@ -270,14 +381,43 @@ impl Frame<'_> {
             Quat::from_rotation_x(0.166 * pedals.y),
         );
         models[17] = hinge(engine_core::HANGER, car.cabin.rotation());
+        models[18] = hinge(
+            engine_scene::STALK,
+            Quat::from_rotation_z(self.optics.lever * 0.19),
+        );
+        models[19] = hinge(
+            engine_scene::STALK,
+            Quat::from_rotation_z(-self.optics.stalk * 0.15),
+        );
+        for (i, panel) in car.loose.iter().enumerate() {
+            models[20 + i] = if let Some(part) = panel {
+                (Mat4::from_rotation_translation(part.orientation, part.center - car.pos)
+                    * translate(-engine_core::LoosePanel::pivot(i)))
+                .to_cols_array()
+            } else {
+                models[0]
+            };
+        }
         let mut traffic = [[0.; 4]; 5];
         let mut ends = [[0.; 4]; 6];
         let mut sides = [[0.; 4]; 6];
+        let circuit = |[left, right]: [bool; 2]| [left as u8 as f32, right as u8 as f32, 0., 0.];
+        let mut signals = [[0.; 4]; 6];
+        signals[0] = circuit(self.optics.blink);
+        let mut glass_origin = [[0.; 4]; 6];
+        let mut glass_repeat = [[0.; 4]; 6];
+        glass_origin[0] = car.dents.glass_origin;
+        glass_repeat[0] = car.dents.glass_repeat;
         ends[0] = car.dents.ends;
         sides[0] = car.dents.sides;
         for (i, d) in self.drivers.iter().enumerate() {
+            if (self.time + 0.173 * i as f32).rem_euclid(0.72) < 0.35 {
+                signals[i + 1] = circuit(d.indicators());
+            }
             ends[i + 1] = d.dents.ends;
             sides[i + 1] = d.dents.sides;
+            glass_origin[i + 1] = d.dents.glass_origin;
+            glass_repeat[i + 1] = d.dents.glass_repeat;
             traffic[i] = [
                 d.s * d.dir / self.vehicle.radius,
                 d.brake as u8 as f32,
@@ -324,9 +464,50 @@ impl Frame<'_> {
             chimneys: [[0.; 4]; 12],
             probe_origins: [[0.; 4]; 6],
             wipe: self.wipers.clock(),
+            exposure: self.wipers.exposure(),
             arcs: engine_scene::blades::SWEEPS,
             cut: engine_scene::blades::TRACKS.radii,
             rest: engine_scene::blades::TRACKS.rest,
+            optics: [
+                if self.lights { self.optics.high } else { 0. },
+                self.optics.mist,
+                self.optics.heat,
+                car.winter.glass_snow,
+            ],
+            signals,
+            cabin_sources: cabin_sources(self),
+            equipment: [
+                self.customization.rims as f32,
+                self.customization.tint as f32,
+                self.customization.tires as f32,
+                self.customization.trim as f32,
+            ],
+            winter: [
+                car.winter.deposit,
+                road::bank_scale(w.cover),
+                self.optics.dome,
+                car.winter.buried,
+            ],
+            hubs,
+            glass_origin,
+            glass_repeat,
+            rims: car.wheels.map(|w| {
+                [
+                    w.damage.sector.x,
+                    w.damage.sector.y,
+                    w.damage.bend,
+                    w.damage.flat,
+                ]
+            }),
+            panels: car
+                .loose
+                .map(|p| p.map_or([0.; 4], |p| (p.center - car.pos).extend(1.).into())),
+            fittings: [
+                car.loose[0].is_some() as u8 as f32,
+                car.loose[1].is_some() as u8 as f32,
+                self.optics.lever,
+                self.optics.stalk,
+            ],
             curve: engine_scene::blades::PROFILE,
             // Offsets are in body space. Travel integrates the changing speed,
             // so braking cannot make beads jump back up the window.
@@ -414,12 +595,12 @@ mod tests {
             let lens = Vec3::new(side * 0.655, 0.69, -2.23);
             let ray = Quat::from_rotation_x(-0.052) * Vec3::NEG_Z;
             let project = |distance| projection.project_point3(body * (lens + ray * distance));
-            for d in [0.2, 4., 112.] {
+            for d in [0.2, 4., 112., 163.] {
                 let center = project(d);
                 assert!(center.truncate().length() < 0.0001);
                 assert!((0.0..1.0).contains(&center.z));
             }
-            assert!(project(0.12).z < 0. && project(130.).z > 1.);
+            assert!(project(0.12).z < 0. && project(180.).z > 1.);
         }
     }
 

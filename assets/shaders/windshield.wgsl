@@ -43,12 +43,9 @@ fn blade(v:Vertex)->Vary{
     let n=(g.models[0]*vec4f(norm,0.)).xyz;
     return Vary(g.relative_vp*vec4f(p,1.),p,n,v.rgb,vec4f(v.props.xy,0.,0.),v.uv,object);
 }
-fn front_pane(obj:vec3f)->bool{
-    return obj.z< -0.125 && obj.y>0.89 && abs(obj.x)<0.649-0.155*(obj.z+0.43);
-}
 // Solve the harmonic motor motion for the most recent crossing of this
 // point. Include the last return stroke during intermittent operation.
-fn since_blade(q:vec2f,id:u32)->vec3f{
+fn since_blade(q:vec2f,id:u32)->vec4f{
     let path=g.arcs[id];
     let span=select(g.cut.xy,g.cut.zw,id==1u);
     let d=q-path.xy;
@@ -62,14 +59,16 @@ fn since_blade(q:vec2f,id:u32)->vec3f{
     let back=g.wipe.y-outward;
     let now=g.wipe.x;
     var age=g.wipe.z+enter*g.wipe.w;
+    var flux=g.exposure.x+enter*g.exposure.z;
     if g.wipe.y>0. && now>=outward {
         age=now-select(outward,back,now>=back);
+        flux=g.exposure.y*age/max(now,0.0001);
     }
     let dr=min(r-span.x,span.y-r);
     let edge=min(dr,min(a,1.-a)*r);
     let mask=smoothstep(-0.002,0.003,edge);
     let lip=(1.-smoothstep(0.001,0.013,abs(edge)))*smoothstep(0.,0.008,dr+0.009);
-    return vec3f(mix(15.,age,mask),lip,r);
+    return vec4f(mix(15.,age,mask),lip,r,mix(15.,flux,mask));
 }
 // A rounded, anti-aliased droplet. Return the height and the two
 // components of its surface slope projected into the camera plane.
@@ -99,32 +98,38 @@ fn drop_lens(q:vec2f,scale:f32,slide:f32)->vec3f{
 // Project through the actual glass triangles. Pillars, dashboard, blades
 // and rear-view mirror have already populated the depth buffer.
 @fragment fn pane_film(i:Vary)->@location(0) vec4f{
-    if i.props.z!=2. || !front_pane(i.object) {discard;}
+    if round(i.uv.y)!=1. {discard;}
     let q=vec2f(i.object.x,(i.object.z+1.25)*1.08);
     let left=since_blade(q,0u);
     let right=since_blade(q,1u);
     let age=min(left.x,right.x);
     let gain=min(1.,g.climate.x*(0.93+0.012*abs(g.motion.x)));
     let rain=g.climate.z>0.;
-    let density=smoothstep(0.015,0.67,g.climate.x);
-    let recovered=smoothstep(0.06,1.71,age*(0.48+gain*1.12));
+    // The weather preset specifies a flux. Only accumulated snow is visible.
+    // The last sweep limits how much has had time to return inside its arc.
+    let water=smoothstep(0.015,0.67,g.climate.x)*smoothstep(0.,0.65,g.climate.z);
+    let density=max(g.optics.w,water);
+    let fresh=1.-exp2(-max(0.,min(left.w,right.w)-0.045*gain)*1.18);
     let ridge=max(left.y*smoothstep(0.07,0.36,right.x),right.y*smoothstep(0.07,0.36,left.x))
         *(1.-smoothstep(2.4,6.,age));
     let jitter=noise(q*86.);
-    let clear=0.024+recovered;
+    let clear=0.024+smoothstep(0.06,1.71,age*(0.48+gain*1.12));
     let trail=(1.-smoothstep(0.,0.39,age))*smoothstep(0.,0.035,age);
     let arc=select(right.z,left.z,left.x<right.x);
     let film=trail*(0.18+0.82*noise(vec2f(arc*900.,0.)));
-    let big=drop_lens(q+vec2f(0.,g.eye.w*0.012-g.water.z*0.34),30.,1.);
-    let fine=drop_lens(q,59.,0.);
-    let lens=clear*(big+0.53*fine)*density;
+    var lens=vec3f(0.);
+    if rain {
+        let big=drop_lens(q+vec2f(0.,g.eye.w*0.012-g.water.z*0.34),30.,1.);
+        let fine=drop_lens(q,59.,0.);
+        lens=clear*(big+0.53*fine)*water;
+    }
     let drops=lens.x*0.86;
     let slush=smoothstep(0.37,0.8,0.48*jitter+0.52*noise(q*23.));
     // Warm centre glass stays considerably clearer than the edges.
     let cold_edge=max(smoothstep(0.42,0.68,abs(q.x)),smoothstep(0.66,1.02,q.y));
-    let frost=(clear*(0.076+0.75*slush)+ridge*0.32)*density*(0.52+0.48*cold_edge);
-    let precipitation=select(frost,drops,rain);
-    let relief=select(precipitation*0.19,0.,rain)+0.086*film+ridge*0.14;
+    let heat=1.-g.optics.z*(0.76-0.41*cold_edge);
+    let frost=((0.024+fresh)*(0.076+0.75*slush)+ridge*0.32)*g.optics.w*(0.52+0.48*cold_edge)*heat;
+    let relief=frost*0.19+(0.086*film+ridge*0.14)*density;
     let slope=vec2f(dpdx(relief),dpdy(relief))-select(vec2f(0.),lens.yz,rain);
     let size=vec2f(textureDimensions(backdrop));
     let uv=i.clip.xy/size;
@@ -134,11 +139,27 @@ fn drop_lens(q:vec2f,scale:f32,slide:f32)->vec3f{
     let sky=g.ambient.rgb*0.91+g.horizon.rgb*0.32;
     let spark=smoothstep(0.03,0.38,dot(slope,vec2f(-0.68,0.74)));
     let snow=sky*(0.62+jitter*0.48);
-    var result=mix(refracted,snow,clamp(frost*0.76,0.,0.88));
+    var result=refracted;
     if rain {
         let reflected_sky=sky*(0.14+0.12*jitter);
-        result=refracted*(1.-0.41*clamp(drops,0.,1.))+reflected_sky*spark;
+        result=refracted*(1.-0.41*clamp(drops,0.,1.))+reflected_sky*spark*water;
     }
+    result=mix(result,snow,clamp(frost*0.76,0.,0.88));
     result=mix(result,sky,(0.028*film+0.045*ridge)*density);
     return vec4f(result,1.);
+}
+
+// Moisture on the *inner* pane. Glass coordinates keep it fixed under
+// camera motion. Heated outlets clear two fans from the bottom upwards.
+fn condensation(p:vec3f,front:bool)->f32{
+    let uv=select(vec2f(p.z,(p.y-0.88)*1.95),vec2f(p.x,(p.z+1.29)*1.05),front);
+    let flecks=noise(uv*116.);
+    let cloud=noise(uv*vec2f(8.,6.))+0.32*noise(uv*29.)+0.18*flecks-0.75;
+    let rim=select(abs(uv.y-0.47)*2.,length((uv-vec2f(-0.09,0.5))*vec2f(1.48,1.85)),front);
+    let border=smoothstep(0.45,1.06,rim+0.11*cloud);
+    let fan=vec2f((abs(uv.x)-0.30)*1.3,uv.y*0.91);
+    let travel=select(uv.y*0.59+0.32,length(fan),front);
+    let vent=1.-smoothstep(g.optics.z*1.5-0.24,g.optics.z*1.5+0.13,travel+cloud*0.065);
+    let film=g.optics.y*(0.14+0.68*border+0.17*cloud+0.06*flecks);
+    return clamp(film*(1.-vent),0.,0.78);
 }

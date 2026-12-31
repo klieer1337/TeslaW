@@ -75,8 +75,11 @@ impl Driver {
             + Vec3::X * (self.knock_speed - self.lateral * self.dir)
     }
 
-    /// True while the AI is occupying the passing lane. Presentation and
-    /// assist systems use this without reaching into the controller state.
+    /// Signed lane change relative to the driver, independent of travel direction.
+    pub fn indicators(self) -> [bool; 2] {
+        [self.lateral > 0.15, self.lateral < -0.15]
+    }
+    /// True while the AI is occupying the passing lane.
     pub fn passing(self) -> bool {
         self.passing
     }

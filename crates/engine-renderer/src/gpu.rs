@@ -3,7 +3,7 @@ mod materials;
 mod visibility;
 use super::pipeline::group;
 use engine_scene::{Chunk, Mesh, SIZE};
-use glam::Vec3;
+use glam::{Mat4, Vec3, Vec4};
 pub(crate) use materials::Materials;
 use std::collections::BTreeMap;
 pub(crate) use visibility::Spruces;
@@ -175,7 +175,61 @@ impl Shadows {
         }
     }
 }
+/// The same car-relative clip matrix as the vertex shader. Four side
+/// planes reject objects behind the eye as well. Leave depth to the GPU.
+pub(super) struct Frustum {
+    planes: [Vec4; 4],
+    origin: Vec3,
+}
+impl Frustum {
+    pub fn new(vp: &[f32; 16], origin: Vec3) -> Self {
+        let m = Mat4::from_cols_array(vp);
+        let (x, y, w) = (m.row(0), m.row(1), m.row(3));
+        Self {
+            planes: [w + x, w - x, w + y, w - y],
+            origin,
+        }
+    }
+    fn intersects(&self, center: Vec3, extent: Vec3) -> bool {
+        let local = (center - self.origin).extend(1.);
+        self.planes
+            .iter()
+            .all(|p| p.dot(local) + p.truncate().abs().dot(extent) >= 0.)
+    }
+    pub fn car(&self, pos: Vec3) -> bool {
+        // Enclose a fully rotated body, the mirrors and suspension travel.
+        self.intersects(pos + Vec3::Y * 0.75, Vec3::new(2.95, 1.65, 2.95))
+    }
+}
+#[derive(Clone, Copy)]
+struct TileBounds {
+    center: Vec3,
+    extent: Vec3,
+}
+impl TileBounds {
+    fn new(chunk: &Chunk) -> Self {
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for v in &chunk.land.vertices {
+            lo = lo.min(v.p.into());
+            hi = hi.max(v.p.into());
+        }
+        for t in &chunk.trees {
+            let root = Vec3::from(t.pos);
+            let crown = Vec3::new(0.55, 1.3, 0.55) * t.height;
+            lo = lo.min(root - crown * Vec3::new(1., 0.05, 1.));
+            hi = hi.max(root + crown);
+        }
+        // Wind, snow and subpixel movement at tile seams.
+        Self {
+            center: (lo + hi) * 0.5,
+            extent: (hi - lo) * 0.5 + Vec3::splat(1.0),
+        }
+    }
+}
+
 pub struct Tile {
+    bounds: TileBounds,
     pub land: Geometry,
     trees: Buffer,
     near: [engine_scene::Tree; visibility::PER_TILE],
@@ -189,24 +243,13 @@ impl Tile {
         r.set_vertex_buffer(0, self.trees.slice(..));
         r.draw(0..12, 0..self.count);
     }
-    pub fn visible(&self, eye: Vec3, dir: Vec3, aspect: f32, fov: f32) -> bool {
-        // The cable spans 456 m. Its far half can enter a side view long
-        // before the road centre is visible. At most one such tile is resident.
-        if self.wide {
-            return true;
-        }
-        let offset = Vec3::new(engine_core::road::center(self.center), 7., -self.center) - eye;
-        let forward = offset.dot(dir);
-        let half = (fov.to_radians() * 0.5).tan();
-        let right = dir.cross(Vec3::Y).normalize();
-        forward > -104.
-            && offset.dot(right).abs() < forward.max(0.) * half * aspect + 125.
-            && offset.dot(right.cross(dir)).abs() < forward.max(0.) * half + 103.
+    pub fn visible(&self, view: &Frustum) -> bool {
+        // Moving gondolas can travel well outside their unloaded positions.
+        self.wide || view.intersects(self.bounds.center, self.bounds.extent)
     }
-}
-impl Tile {
     fn upload(d: &Device, q: &Queue, id: i32, chunk: Chunk, slot: Option<Self>) -> Self {
         let center = (id as f32 + 0.5) * SIZE as f32;
+        let bounds = TileBounds::new(&chunk);
         let vertices = bytemuck::cast_slice(&chunk.land.vertices);
         let indices = bytemuck::cast_slice(&chunk.land.indices);
         let trees = bytemuck::cast_slice(&chunk.trees);
@@ -221,6 +264,7 @@ impl Tile {
             q.write_buffer(&slot.land.i, 0, indices);
             q.write_buffer(&slot.trees, 0, trees);
             slot.center = center;
+            slot.bounds = bounds;
             slot.chimneys = chunk.chimneys;
             slot.wide = chunk.has_lift;
             slot.near = near;
@@ -229,6 +273,7 @@ impl Tile {
             return slot;
         }
         Self {
+            bounds,
             land: Geometry::new(d, &chunk.land),
             chimneys: chunk.chimneys,
             wide: chunk.has_lift,
@@ -247,7 +292,8 @@ impl Tile {
 use std::sync::mpsc::{self, Receiver, SyncSender};
 pub struct Scenery {
     loaded: BTreeMap<i32, Tile>,
-    cached: BTreeMap<i32, Chunk>,
+    warm: BTreeMap<i32, Tile>,
+    spare: Vec<Tile>,
     request: SyncSender<i32>,
     ready: Receiver<(i32, Chunk)>,
     current: Option<i32>,
@@ -267,7 +313,8 @@ impl Scenery {
             })?;
         Ok(Self {
             loaded: BTreeMap::new(),
-            cached: BTreeMap::new(),
+            warm: BTreeMap::new(),
+            spare: Vec::with_capacity(2),
             request,
             ready,
             current: None,
@@ -279,30 +326,80 @@ impl Scenery {
     pub fn update(&mut self, d: &Device, q: &Queue, s: f32) {
         let id = (s / SIZE as f32).floor() as i32;
         if self.current == Some(id) {
+            // At most one extra upload per steady frame. Never draw the warm
+            // ring. In steady motion its buffers rotate through the active ring.
+            if let Ok((i, chunk)) = self.ready.try_recv()
+                && (i - id).abs() == 6
+                && !self.warm.contains_key(&i)
+            {
+                self.warm
+                    .insert(i, Tile::upload(d, q, i, chunk, self.spare.pop()));
+            }
             return;
         }
         self.current = Some(id);
-        for (i, c) in self.ready.try_iter() {
-            self.cached.insert(i, c);
-        }
-        self.cached.retain(|&i, _| (i - id).abs() <= 6);
-        let mut recycle = Vec::new();
-        while let Some(&j) = self.loaded.keys().find(|&&j| (j - id).abs() > 5) {
-            recycle.push(self.loaded.remove(&j).unwrap());
+        // Keep the just-departed tile warm for reversing over a seam.
+        self.warm.append(&mut self.loaded);
+        while let Some(&j) = self.warm.keys().find(|&&j| (j - id).abs() > 6) {
+            self.spare.push(self.warm.remove(&j).unwrap());
         }
         for j in id - 5..=id + 5 {
-            if self.loaded.contains_key(&j) {
-                continue;
-            }
-            // Seeking to another station may skip all prefetched chunks.
-            let chunk = self.cached.remove(&j).unwrap_or_else(|| Chunk::generate(j));
-            self.loaded
-                .insert(j, Tile::upload(d, q, j, chunk, recycle.pop()));
+            // A teleport or a slow worker must never leave a gap.
+            let tile = self
+                .warm
+                .remove(&j)
+                .unwrap_or_else(|| Tile::upload(d, q, j, Chunk::generate(j), self.spare.pop()));
+            self.loaded.insert(j, tile);
         }
+        self.spare.truncate(2);
         for j in [id - 6, id + 6] {
-            if !self.cached.contains_key(&j) {
+            if !self.warm.contains_key(&j) {
                 let _ = self.request.try_send(j);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lens_keeps_crossing_traffic_and_rejects_cars_outside_the_view() {
+        for origin in [Vec3::ZERO, Vec3::new(12., -3., -36000.)] {
+            for dir in [Vec3::Z, Vec3::NEG_Z, Vec3::X] {
+                let view = crate::View {
+                    eye: Vec3::Y,
+                    aim: Vec3::Y + dir,
+                    fov: 90.,
+                };
+                let lens = Frustum::new(&view.matrix(1.).to_cols_array(), origin);
+                let right = dir.cross(Vec3::Y);
+                let front = origin + dir * 30.;
+                assert!(lens.car(front));
+                assert!(lens.car(front + right * 31.));
+                assert!(!lens.car(front + right * 38.));
+                assert!(!lens.car(origin - dir * 20.));
+                assert!(lens.car(origin));
+            }
+        }
+    }
+    #[test]
+    fn tile_bounds_contain_road_and_treetops() {
+        for id in [-12, 0, 3, 10, 639] {
+            let c = Chunk::generate(id);
+            let b = TileBounds::new(&c);
+            let inside = |p: Vec3| (p - b.center).abs().cmple(b.extent).all();
+            assert!(
+                c.land
+                    .vertices
+                    .iter()
+                    .all(|v| inside(Vec3::from(v.p) + Vec3::Y * 0.44))
+            );
+            assert!(
+                c.trees
+                    .iter()
+                    .all(|t| inside(Vec3::from(t.pos) + Vec3::Y * t.height))
+            );
         }
     }
 }

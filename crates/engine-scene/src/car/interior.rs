@@ -48,9 +48,7 @@ pub(super) fn pedals(vertices: &mut [Vertex], indices: &[u32]) {
     }
 }
 
-/// Keep a steering candidate only if its entire indexed component is inside the
-/// wheel bounds. Do not weld seams: the column and the rotating hub touch.
-fn retain_complete_parts(vertices: &mut [Vertex], indices: &[u32]) {
+fn components(count: usize, indices: &[u32]) -> Vec<usize> {
     fn root(parent: &mut [usize], mut i: usize) -> usize {
         while parent[i] != i {
             parent[i] = parent[parent[i]];
@@ -58,7 +56,7 @@ fn retain_complete_parts(vertices: &mut [Vertex], indices: &[u32]) {
         }
         i
     }
-    let mut parent: Vec<_> = (0..vertices.len()).collect();
+    let mut parent: Vec<_> = (0..count).collect();
     for &[a, b, c] in indices.as_chunks::<3>().0 {
         let r = root(&mut parent, a as usize);
         for i in [b, c] {
@@ -66,13 +64,57 @@ fn retain_complete_parts(vertices: &mut [Vertex], indices: &[u32]) {
             parent[other] = r;
         }
     }
+    (0..count).map(|i| root(&mut parent, i)).collect()
+}
+
+/// Glass primitives also contain the lamp covers. Tag connected panes
+/// once, in the unmodified model, so even the curved corners share one
+/// material and one damage mask. UV.y is unused on the original glass.
+pub(super) fn panes(vertices: &mut [Vertex], indices: &[u32]) {
+    let groups = components(vertices.len(), indices);
+    let mut bounds = vec![
+        (
+            glam::Vec3::splat(f32::INFINITY),
+            glam::Vec3::splat(f32::NEG_INFINITY)
+        );
+        vertices.len()
+    ];
+    for (v, &group) in vertices.iter().zip(&groups) {
+        let (lo, hi) = &mut bounds[group];
+        *lo = lo.min(v.p.into());
+        *hi = hi.max(v.p.into());
+    }
+    for (v, group) in vertices.iter_mut().zip(groups) {
+        let (lo, hi) = bounds[group];
+        v.uv[1] = if hi.y < 1.01 {
+            0.
+        } else if lo.x < 0. && hi.x > 0. {
+            if hi.z < 0. {
+                1.
+            } else if lo.z < 0. {
+                2.
+            } else {
+                3.
+            }
+        } else if lo.z < 0. {
+            4.
+        } else {
+            5.
+        };
+    }
+}
+
+/// Keep a steering candidate only if its entire indexed component is inside the
+/// wheel bounds. Do not weld seams: the column and the rotating hub touch.
+fn retain_complete_parts(vertices: &mut [Vertex], indices: &[u32]) {
+    let groups = components(vertices.len(), indices);
     for i in 0..vertices.len() {
         if vertices[i].props[3] == 0. {
-            vertices[root(&mut parent, i)].props[3] = 0.;
+            vertices[groups[i]].props[3] = 0.;
         }
     }
     for i in 0..vertices.len() {
-        vertices[i].props[3] = vertices[root(&mut parent, i)].props[3];
+        vertices[i].props[3] = vertices[groups[i]].props[3];
     }
 }
 

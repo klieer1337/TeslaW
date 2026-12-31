@@ -27,7 +27,7 @@ impl Benchmark {
         self.intervals.push(interval * 1000.);
         self.cpu.push(logic * 1000.);
     }
-    pub fn finish(&mut self, gpu: &[[f32; 3]], car: &Car) {
+    pub fn finish(&mut self, renderer: &engine_renderer::Renderer, car: &Car) {
         eprintln!(
             "1280x720 | VSync off | {:.1} m travelled | {:.1} simulated seconds",
             car.distance,
@@ -35,6 +35,10 @@ impl Benchmark {
         );
         report("Frame", &mut self.intervals);
         report("CPU simulation + UI", &mut self.cpu);
+        let gpu = renderer.profile();
+        let mut rear: Vec<_> = renderer.profile_extra().iter().map(|r| r[1]).collect();
+        report("GPU mirrors", &mut rear);
+        report("GPU headlamp depth", &mut renderer.profile_lamps().to_vec());
         for (i, label) in ["GPU near shadows", "GPU far shadows", "GPU scene"]
             .iter()
             .enumerate()

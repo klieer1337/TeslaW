@@ -9,6 +9,7 @@ mod i18n;
 mod launch;
 mod menu;
 mod motion;
+mod night;
 mod settings;
 mod sprint;
 mod ui;
@@ -108,6 +109,11 @@ impl App {
                 .with_inner_size(PhysicalSize::new(w, h))
                 .with_min_inner_size(PhysicalSize::new(800, 450));
             let window = Arc::new(el.create_window(attributes)?);
+            // Size the hidden surface before creating the swapchain. The first
+            // visible frame then has the correct monitor dimensions already.
+            if self.settings.full && !self.hidden {
+                launch::apply_borderless(&window, true)?;
+            }
             if !self.hidden || self.loading_shot {
                 let capture = self
                     .loading_shot
@@ -171,10 +177,6 @@ impl App {
         if self.loading_shot {
             el.exit();
         } else if !self.hidden {
-            // Apply fullscreen without winit's activation path. On Windows,
-            // winit's borderless helper may synthesize Alt+Tab while the game
-            // is still hidden. The native path keeps the foreground untouched.
-            launch::apply_borderless(&game.window, self.settings.full)?;
             game.window.set_visible(true);
         }
         self.splash = None;

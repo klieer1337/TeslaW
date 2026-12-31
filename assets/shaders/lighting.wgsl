@@ -7,10 +7,18 @@ fn haze(d:vec3f)->vec3f{
     let a4=a2*a2;
     return g.horizon.rgb+g.direct.rgb*(a4*a4*(0.105+0.27*g.ambient.w));
 }
-// Approximate the scattering integral at its extinction-weighted centre.
+// Integrate suspended snow along the visible part of the ray. One shadow
+// lookup per lobe and sample keeps the high quality path independent of PCF.
+fn shaft_visibility(p:vec3f,lens:u32)->f32{
+    let q=g.lamps[lens]*vec4f(p,1.);
+    let c=q.xyz/max(0.18,q.w);
+    if max(abs(c.x),abs(c.y))>0.985 || c.z<=0. || c.z>=1. {return 1.;}
+    let uv=vec2f(0.25+0.5*f32(lens),0.5)+c.xy*vec2f(0.25,-0.5);
+    return mix(1.,textureSampleCompareLevel(lamp_depth,shadow_s,uv,c.z-0.00044/q.w),0.86*g.lamp_state.z);
+}
 // The interval ends on the first visible surface or at the edge of the pool.
 fn beam_mist(ray:vec3f,r:f32)->vec3f{
-    let density=max(0.,g.air.x-0.004)*(1.-g.sun.w);
+    let density=(max(0.,g.air.x-0.004)+g.climate.x*0.004)*(1.-g.sun.w);
     if density<=0. || g.paint.w<0.5 || dot(ray,g.models[0][1].xyz)>0.21 {return vec3f(0.);}
     let forward=-g.models[0][2].xyz;
     let rate=dot(ray,forward);
@@ -18,22 +26,39 @@ fn beam_mist(ray:vec3f,r:f32)->vec3f{
     let entry=2.23-dot(rel,forward);
     if rate<0.25 || r*rate<=entry {return vec3f(0.);}
     let near=max(0.,entry/rate);
-    let span=min(32.,r-near);
-    let taps=select(1u,3u,g.water.w>0.5 && density>0.006);
+    let span=min(35.+14.*g.optics.x,r-near);
+    let rich=g.water.w>0.5 && density>0.006;
+    let taps=select(1u,select(4u,6u,g.water.w>1.5),rich);
     var total=0.;
     let right=g.models[0][0].xyz;
     let up=g.models[0][1].xyz;
+    // Bound both lamp lobes in car space, including steering and high beam.
+    // Outside either envelope the contribution is below a display step.
+    let base=vec2f(dot(rel,right)+entry*g.lamp_state.w,dot(rel,up)-0.69);
+    let slope=vec2f(dot(ray,right)-rate*g.lamp_state.w,dot(ray,up));
+    let step_len=span/f32(taps);
     for (var k=0u;k<taps;k++){
-        let t=near+span*(f32(k)+0.5)/f32(taps);
-        let p=rel+ray*t;
+        let t=near+step_len*(f32(k)+0.5);
         let z=t*rate-entry;
-        let x=dot(p,right)-z*g.lamp_state.w;
-        let y=dot(p,up)-0.69;
+        let xy=base+slope*t;
+        if any(abs(xy)>vec2f(2.2,1.31)+vec2f(0.82,0.22)*z) {continue;}
+        let x=xy.x;
+        let y=xy.y;
+        let p=rel+ray*t;
         let side=(x+vec2f(0.655,-0.655)+z*vec2f(0.036,-0.060))/(0.59+0.29*z);
         let vertical=(y+0.025*z)/(0.52+0.074*z);
-        let lobes=dot(exp2(-2.2*side*side),g.lamp_state.xy);
+        var powers=g.lamp_state.xy*exp2(-2.2*side*side-2.6*vertical*vertical);
+        if g.optics.x>0.001 {
+            let axis=(x+vec2f(0.655,-0.655))/(0.31+0.132*z);
+            let height=(y-0.01*z)/(0.29+0.058*z);
+            powers+=g.optics.x*g.lamp_state.xy*exp2(-1.9*axis*axis-1.6*height*height);
+        }
+        if rich && g.lamp_state.z>0. && powers.x+powers.y>0.012 {
+            powers*=vec2f(shaft_visibility(p,0u),shaft_visibility(p,1u));
+        }
+        let lobes=powers.x+powers.y;
         let haze=1.+0.16*sin(p.x*0.68+p.z*0.34+g.car.z*0.34-g.eye.w*g.air.y*0.68);
-        total+=haze*lobes*exp2(-2.6*vertical*vertical-1.44*g.air.x*(t+z))/(1.+0.0026*z*z);
+        total+=haze*lobes*exp2(-1.44*g.air.x*(t+z))/(1.+0.0026*z*z);
     }
     return vec3f(0.115,0.154,0.203)*(total*density*span/f32(taps)*smoothstep(0.25,0.7,rate));
 }
@@ -151,7 +176,7 @@ fn lamp_visibility(relative:vec3f,lens:u32)->f32{
         visibility=0.34*visibility+0.33*(textureSampleCompareLevel(lamp_depth,shadow_s,uv+w,z)
             +textureSampleCompareLevel(lamp_depth,shadow_s,uv-w,z));
     }
-    let fade=(1.-smoothstep(0.88,0.992,extent))*(1.-smoothstep(42.,93.,q.w));
+    let fade=(1.-smoothstep(0.88,0.992,extent))*(1.-smoothstep(42.+57.*g.optics.x,93.+69.*g.optics.x,q.w));
     return mix(1.,visibility,g.lamp_state.z*fade*0.92);
 }
 
@@ -161,7 +186,7 @@ fn headlight(p:vec3f)->vec3f{
     if g.paint.w<0.5 {return vec3f(0.);}
     let d=p-g.car.xyz;
     let z=-dot(d,g.models[0][2].xyz)-2.23;
-    if z<0.08 || z>112. {return vec3f(0.);}
+    if z<0.08 || z>112.+51.*min(1.,g.optics.x*80.) {return vec3f(0.);}
     let x=dot(d,g.models[0][0].xyz)-g.lamp_state.w*z;
     let y=dot(d,g.models[0][1].xyz)-0.69;
     let cutoff=0.25+z*mix(-0.013,0.006,smoothstep(-0.6,2.1,x));
@@ -177,17 +202,25 @@ fn headlight(p:vec3f)->vec3f{
     let shoulder=exp2(-3.45*wide*wide);
     var powers=g.lamp_state.xy*(0.36*hot+0.18*shoulder);
     let vertical_weight=exp2(-1.85*vertical*vertical)*(0.06+0.94*high);
+    powers*=vertical_weight*(1.-smoothstep(78.,112.,z))/(1.+0.00121*z*z);
+    if g.optics.x>0.001 {
+        // A separate, near-horizontal pair of projectors above the low cutoff.
+        let axis=(x+vec2f(0.655,-0.655))/(0.51+0.112*z);
+        let rise=(y-0.006*z)/(0.31+0.056*z);
+        let focus=exp2(-1.65*axis*axis-1.84*rise*rise);
+        let reach=smoothstep(1.6,14.,z)*(1.-smoothstep(112.,163.,z));
+        powers+=g.lamp_state.xy*focus*(0.72*g.optics.x*reach/(1.+0.00027*z*z));
+    }
     // Avoid PCF above the cut-off and beyond the lit shoulder, where
     // the contrast falls below one output level even on fresh snow.
-    if g.lamp_state.z>0. && z<93. && (powers.x+powers.y)*vertical_weight>0.0004 {
+    if g.lamp_state.z>0. && z<93.+69.*g.optics.x && powers.x+powers.y>0.0004 {
         if powers.x>0. {powers.x*=lamp_visibility(d,0u);}
         if powers.y>0. {powers.y*=lamp_visibility(d,1u);}
     }
-    let intensity=(powers.x+powers.y)*vertical_weight;
+    let intensity=powers.x+powers.y;
     let near=smoothstep(0.1,2.85,z);
-    let range_fade=1.-smoothstep(78.,112.,z);
     let mist=exp2(-0.82*g.air.x*z);
-    let pool=g.zenith.w*intensity*near*range_fade*mist/(1.+0.00121*z*z);
+    let pool=g.zenith.w*intensity*near*mist;
     return vec3f(0.81,0.925,1.)*pool;
 }
 
@@ -215,6 +248,14 @@ fn rear_spill(coord:vec2f,id:u32,brake:f32)->vec3f{
     return film*c;
 }
 
+fn indicator_pool(p:vec2f,id:u32)->vec3f{
+    if abs(p.y)>5.8 || abs(p.x)>3. || g.signals[id].x+g.signals[id].y==0. {return vec3f(0.);}
+    let side=select(0u,1u,p.x>0.);
+    let power=g.signals[id][side]*lamp(g.ends[id][side+select(0u,2u,p.y>0.)]);
+    let v=(abs(p)-vec2f(0.85,2.38))*vec2f(2.31,1.53);
+    return vec3f(0.036,0.009,0.0007)*power*exp2(-dot(v,v))*smoothstep(1.96,2.52,abs(p.y))*(1.-0.86*g.sun.w);
+}
+
 fn cabin_fill(p:vec3f,n:vec3f)->vec3f{
     let dash=vec3f(0.,0.85,-0.62);
     let d=dash-p;
@@ -224,7 +265,31 @@ fn cabin_fill(p:vec3f,n:vec3f)->vec3f{
     let foot=(vec3f(abs(p.x),p.y,p.z)-vec3f(0.42,0.48,-0.83))*vec3f(3.8,4.1,2.4);
     let well=exp(-dot(foot,foot))*(1.-smoothstep(0.55,0.69,p.y));
     let pool=vec3f(0.073,0.060,0.045)*well;
-    return vec3f(0.12,0.19,0.27)*screen+vec3f(0.011,0.019,0.032)+pool;
+    var light=vec3f(0.12,0.19,0.27)*screen+vec3f(0.011,0.019,0.032)+pool;
+    if g.sun.w>0.99 {return light;}
+    for(var k=0u;k<4u;k++){
+        let source=g.cabin_sources[k];
+        if source.w<=0.001 {continue;}
+        let delta=source.xyz-p;
+        let dir=delta*inverseSqrt(dot(delta,delta)+0.01);
+        let warm=k<2u;
+        let rgb=select(vec3f(0.38,0.55,0.78),vec3f(0.61,0.30,0.115),warm);
+        // Trace the ray to a side window or the windscreen. The belt line,
+        // pillars and roof break up the moving pool of light.
+        let wall=(0.79-sign(dir.x)*p.x)/max(abs(dir.x),0.01);
+        let front=(select(1.03,1.26,dir.z>0.)-sign(dir.z)*p.z)/max(abs(dir.z),0.01);
+        let aperture=p+dir*max(0.,min(wall,front));
+        let belt=smoothstep(0.48,1.01,aperture.y)*(1.-smoothstep(1.28,1.61,aperture.y));
+        let pillar=mix(0.26,1.,smoothstep(0.01,0.18,abs(aperture.z-0.22)));
+        let grazing=0.15+0.85*max(0.,dot(n,dir));
+        // Rear seats and the head rests screen the front footwells from
+        // following traffic. Weight incident energy by the window aperture.
+        let occlusion=select(1.,0.17+0.38*smoothstep(0.85,1.19,p.y),!warm && dir.z>0.);
+        let strength=source.w*min(1.35,145./(12.+dot(delta,delta)))*occlusion;
+        let trim=0.36+0.64*smoothstep(0.41,0.93,p.y);
+        light+=rgb*strength*grazing*(0.034+0.966*belt*pillar)*trim*select(0.22,0.126,warm);
+    }
+    return light;
 }
 
 // Lamp scattering is derived from the resolved emissive pixels in
@@ -249,6 +314,8 @@ fn streaks(coord:vec2f,eye:vec2f,eye_h:f32,film:f32,tilt:vec2f,id:u32,brake:f32)
     let strength=film*lamp(intact)*width*smoothstep(0.,0.46,z)*(1.-smoothstep(25.,41.,z));
     var tail=vec3f(0.24,0.003,0.001)*tail_power(id,brake);
     if id==0u && g.motion.x< -0.2 {tail+=vec3f(0.26,0.34,0.4);}
-    let light=select(tail,vec3f(0.94,1.23,1.57),front);
+    let pulse=g.signals[id][select(0u,1u,offset>0.)];
+    let running=select(1.,g.paint.w,id==0u);
+    let light=select(tail,vec3f(0.94,1.23,1.57)*running,front)+vec3f(1.12,0.26,0.014)*pulse;
     return light*strength/(1.+0.006*z*z+0.32*eye.x*eye.x/(distance*distance));
 }

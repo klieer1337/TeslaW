@@ -24,6 +24,9 @@ struct Refresh {
     imperial: bool,
     backup: bool,
     lights: bool,
+    high: bool,
+    blink: [bool; 2],
+    failed_lamp: bool,
     reverse: bool,
     wipers: Option<engine_core::WiperMode>,
 }
@@ -52,6 +55,9 @@ impl Display {
             imperial,
             backup,
             lights: f.lights,
+            high: f.optics.high > 0.5,
+            blink: f.optics.blink,
+            failed_lamp: lamp_fault(f),
             reverse: reversing(f),
             wipers: (f.wipers.indicator() > 0.).then_some(f.wipers.mode()),
         };
@@ -193,6 +199,10 @@ fn speed(velocity: f32, imperial: bool) -> u32 {
     (velocity.abs() * if imperial { 2.236_94 } else { 3.6 }).round() as u32
 }
 
+fn lamp_fault(f: &Frame<'_>) -> bool {
+    f.lights && f.car.dents.ends[..2].iter().any(|d| *d >= 0.61)
+}
+
 fn instruments(c: &mut Canvas, f: &Frame<'_>, imperial: bool, day: f32) {
     let car = f.car;
     let v = car.speed();
@@ -210,11 +220,26 @@ fn instruments(c: &mut Canvas, f: &Frame<'_>, imperial: bool, day: f32) {
     };
     center(c, 290., 29., 60., false, dim, &temp);
     // Headlamp lens and three dipped rays.
-    let lamp = if f.lights { mint } else { rgb(0x516175) };
+    let high = f.lights && f.optics.high > 0.5;
+    let lamp = if lamp_fault(f) {
+        rgb(0xffb74a)
+    } else if high {
+        rgb(0x56adff)
+    } else if f.lights {
+        mint
+    } else {
+        rgb(0x516175)
+    };
     disk(c, Vec2::new(445., 63.), 23., lamp);
     c.rect([418., 38., 22., 51.], tint(0x121c2a, 0x243142, day));
     for y in [45., 61., 77.] {
-        line(c, Vec2::new(429., y), Vec2::new(398., y + 7.), 6., lamp);
+        line(
+            c,
+            Vec2::new(429., y),
+            Vec2::new(398., y + if high { 0. } else { 7. }),
+            6.,
+            lamp,
+        );
     }
     let digits = speed(v, imperial).to_string();
     let font = (435. / c.text_width(1., true, &digits)).min(320.);
@@ -243,6 +268,18 @@ fn instruments(c: &mut Canvas, f: &Frame<'_>, imperial: bool, day: f32) {
         fg,
         if imperial { "mph" } else { "km/h" },
     );
+    // Physical telltales stay in the cabin even with the external HUD off.
+    for (i, active) in f.optics.blink.into_iter().enumerate() {
+        if active {
+            let sign = i as f32 * 2. - 1.;
+            let tip = Vec2::new(260. + sign * 226., 417.);
+            let tail = tip - Vec2::X * (sign * 62.);
+            line(c, tail, tip, 12., mint);
+            for y in [-27., 27.] {
+                line(c, tip, tip + Vec2::new(-sign * 29., y), 12., mint);
+            }
+        }
+    }
     let pivot = 180.;
     c.rect([44., 511., 432., 14.], rgb(0x425369));
     let load = if kw < 0 {

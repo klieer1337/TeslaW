@@ -162,6 +162,7 @@ impl Controller {
                 (XINPUT_GAMEPAD_X, binds[5]),
                 (XINPUT_GAMEPAD_B, binds[11]),
                 (XINPUT_GAMEPAD_BACK, binds[7]),
+                (XINPUT_GAMEPAD_RIGHT_SHOULDER, F1),
                 (0, Enter),
             ]
         } else {
@@ -172,6 +173,7 @@ impl Controller {
                 (XINPUT_GAMEPAD_DPAD_RIGHT, ArrowRight),
                 (XINPUT_GAMEPAD_A, Enter),
                 (XINPUT_GAMEPAD_B, Escape),
+                (XINPUT_GAMEPAD_RIGHT_SHOULDER, Tab),
             ]
         };
         map.into_iter()

@@ -1,9 +1,15 @@
+mod winter;
+pub use winter::{Customization, Winter};
+mod panel;
+pub use panel::LoosePanel;
 mod cabin;
 pub use cabin::{Cabin, HANGER};
 mod contact;
 pub use contact::{BodyDamage, Impact};
 pub mod road;
 mod tires;
+mod wheel_damage;
+pub use wheel_damage::WheelDamage;
 mod traffic;
 pub use traffic::Driver;
 use traffic::traffic;
@@ -34,7 +40,9 @@ pub struct Simulation {
 impl Simulation {
     pub fn new(def: Definition, weather: Weather) -> Self {
         let mut world = World::new();
-        let player = world.spawn(Car::spawn(0.)).id();
+        let mut car = Car::spawn(0.);
+        car.settle(&def);
+        let player = world.spawn(car).id();
         let drivers = [
             Driver::new(76., -1., 16.),
             Driver::new(210., -1., 20.).outer(),
@@ -59,6 +67,11 @@ impl Simulation {
     pub fn car(&self) -> &Car {
         self.world.get(self.player).unwrap()
     }
+    pub fn equip(&mut self, setup: Customization) {
+        if self.car().setup != setup {
+            self.world.get_mut::<Car>(self.player).unwrap().equip(setup);
+        }
+    }
     pub fn drivers(&self) -> [Driver; 5] {
         self.drivers.map(|e| *self.world.get(e).unwrap())
     }
@@ -78,10 +91,13 @@ impl Simulation {
                     .all(|other| other.distance_squared(pos) > 5.5 * 5.5)
                 {
                     let mut car = Car::spawn(station);
+                    let setup = self.car().setup;
                     car.pos = pos;
                     if dir < 0. {
                         car.yaw += std::f32::consts::PI;
                     }
+                    car.equip(setup);
+                    car.settle(self.world.resource::<Definition>());
                     *self.world.get_mut::<Car>(self.player).unwrap() = car;
                     return;
                 }

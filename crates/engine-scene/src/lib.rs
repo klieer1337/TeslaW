@@ -1,12 +1,15 @@
 pub mod blades;
 mod cabin;
+mod fittings;
 mod visors;
+pub use fittings::{STALK, segment_bumpers};
 /// Local accessories share one player-only draw, with the original GLB kept intact.
 pub fn driver_details() -> Mesh {
     let mut m = blades::wiper_mesh();
     blades::scuttle(&mut m);
     visors::add(&mut m);
     cabin::keychain(&mut m);
+    fittings::add(&mut m);
     m
 }
 mod car;

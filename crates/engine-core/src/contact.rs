@@ -11,6 +11,9 @@ pub struct BodyDamage {
     pub ends: [f32; 4],
     /// Left front/rear, right front/rear.
     pub sides: [f32; 4],
+    /// Local impact centres and excess energy after a door has folded.
+    pub glass_origin: [f32; 4],
+    pub glass_repeat: [f32; 4],
 }
 
 impl BodyDamage {
@@ -35,12 +38,18 @@ impl BodyDamage {
                 (end * end + corner * side * 0.32).min(1.),
             );
         }
-        pair(
-            &mut self.sides,
-            local.x > 0.,
-            local.z / 1.28,
-            (side * side + end * (local.x.abs() - 0.5).max(0.) * 0.76).min(1.),
-        );
+        let right = local.x > 0.;
+        let transfer = (side * side + end * (local.x.abs() - 0.5).max(0.) * 0.76).min(1.);
+        for (i, sign) in [-1., 1.].into_iter().enumerate() {
+            let pane = 2 * usize::from(right) + i;
+            let load = strength * transfer * (1. + sign * local.z / 1.28).clamp(0., 1.);
+            let stress = self.sides[pane] + load;
+            if self.sides[pane] < 0.32 && stress >= 0.32 {
+                self.glass_origin[pane] = (0.23 * local.z + 0.07 * outward.z).clamp(-0.19, 0.19);
+            }
+            self.glass_repeat[pane] = (self.glass_repeat[pane] + (stress - 1.).max(0.)).min(1.);
+            self.sides[pane] = stress.min(1.);
+        }
     }
 }
 
@@ -63,8 +72,18 @@ impl Car {
         let local = inverse * arm;
         let load = (dv / 13.).min(1.);
         self.dents.dent(local, inverse * -normal, load);
+        self.strike_wheels(local, inverse * -normal, dv);
         self.damage = (self.damage + dv * if rail { 0.056 } else { 0.046 }).min(1.);
         self.impact = self.impact.max(dv);
+        let bumper = usize::from(local.z > 0.);
+        let ends = &self.dents.ends[bumper * 2..bumper * 2 + 2];
+        if local.z.abs() > 1.68
+            && dv > 7.5
+            && ends[0].max(ends[1]) >= 0.84
+            && self.loose[bumper].is_none()
+        {
+            self.loose[bumper] = Some(crate::LoosePanel::release(self, bumper, local, dv));
+        }
         if self.hit.age < 0.09 && dv < self.hit.strength {
             return;
         }
@@ -125,5 +144,23 @@ impl Car {
                 dt * self.scrape * 0.18,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeated_strikes_extend_only_the_struck_window() {
+        let mut d = BodyDamage::default();
+        d.dent(Vec3::new(0.94, 0., -1.42), Vec3::X, 0.68);
+        let origin = d.glass_origin;
+        assert!(origin[2] < 0.);
+        assert_eq!(d.sides, [0., 0., 0.68, 0.]);
+        d.dent(Vec3::new(0.94, 0., -1.8), Vec3::X, 0.70);
+        assert_eq!(d.glass_origin, origin);
+        assert_eq!(d.sides, [0., 0., 1., 0.]);
+        assert!((d.glass_repeat[2] - 0.38).abs() < 0.0001);
+        assert_eq!(d.glass_repeat[3], 0.);
     }
 }

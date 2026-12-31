@@ -68,9 +68,10 @@ impl Menu {
             }
             let name = lang.tr(name);
             let size = if compact { 19. } else { BODY };
+            let size = size.min((w - 8.) / c.measure(1., true, name));
             let advance = c.measure(size, true, name);
             cursor = c.text(
-                [u + (w - advance) * 0.5, v + 5.],
+                [u + (w - advance) * 0.5, v + 5. + (BODY - size) * 0.5],
                 size,
                 0.,
                 true,
@@ -101,7 +102,13 @@ impl Menu {
             }
             c.text(
                 [x + 14., cy - 12.],
-                if compact { 20. } else { 22. },
+                if self.tab == 2 {
+                    19.
+                } else if compact {
+                    20.
+                } else {
+                    22.
+                },
                 0.,
                 false,
                 color,
@@ -114,20 +121,25 @@ impl Menu {
                 lang.tr(&raw)
             };
             if self.tab == 2 {
-                if self.waiting && sel {
+                let binding = self.waiting && sel;
+                let key = if binding {
+                    lang.tr("Press a key")
+                } else {
+                    label
+                };
+                let column = if compact { 148. } else { 185. };
+                let reserve = if binding { 48. } else { 12. };
+                let font = 20_f32.min((column - reserve) / c.measure(1., true, key));
+                if binding {
                     self.busy(c, x + w - 34., cy - 5., WHITE);
                 }
                 c.text(
-                    [x + w - 185., cy - 11.],
-                    20.,
+                    [x + w - column, cy - font * 0.55],
+                    font,
                     0.,
                     true,
-                    if self.waiting && sel { WHITE } else { mark },
-                    if self.waiting && sel {
-                        lang.tr("Press a key")
-                    } else {
-                        label
-                    },
+                    if binding { WHITE } else { mark },
+                    key,
                 );
             } else if self.has_slider(s, i) {
                 let (t, normal) = match self.tab {
@@ -153,7 +165,7 @@ impl Menu {
                 c.text([x + w - 76., cy - 11.], BODY, 0., true, WHITE, label);
             } else if matches!(
                 (self.tab, i),
-                (0, 1 | 2 | 8) | (3, 0..=2 | 4 | 5 | 8 | 9 | 12) | (4, 3)
+                (0, 1 | 2 | 8) | (3, 0..=2 | 4 | 5 | 8 | 9 | 12) | (4, 3) | (HUD_TAB, _)
             ) {
                 let on = raw == "On";
                 let u = x + w - 60.;
@@ -176,6 +188,27 @@ impl Menu {
                     0.,
                     true,
                     if sel { FOCUS } else { WHITE },
+                    label,
+                );
+            }
+        }
+        if self.tab == HUD_TAB {
+            let first = lang.pick(
+                "F1 shows or hides all driving overlays.",
+                "В пути F1 скрывает и возвращает панели.",
+            );
+            let second = lang.pick(
+                "The in-car display stays on.",
+                "Экран в салоне остаётся включённым.",
+            );
+            for (i, label) in [first, second].into_iter().enumerate() {
+                let font = BODY.min((width - 20.) / c.measure(1., false, label));
+                c.text(
+                    [x + 12., y + 573. + i as f32 * 25.],
+                    font,
+                    0.,
+                    false,
+                    if i == 0 { FOCUS } else { DIM },
                     label,
                 );
             }

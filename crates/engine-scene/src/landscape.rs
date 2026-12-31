@@ -7,57 +7,17 @@ use super::{Mesh, Vertex};
 use bytemuck::{Pod, Zeroable};
 use engine_core::road::{self, point};
 use glam::Vec3;
+pub use village::roadside_bulb;
 
 pub const SIZE: i32 = 48;
-const EDGES: [f32; 29] = [
-    -90.,
-    -60.,
-    -42.,
-    -30.,
-    -20.,
-    -16.,
-    -13.,
-    -11.8,
-    -11.2,
-    -road::RAIL,
-    -9.6,
-    -road::ASPHALT_EDGE,
-    -5.58,
-    -3.72,
-    0.,
-    3.72,
-    5.58,
-    road::ASPHALT_EDGE,
-    9.6,
-    road::RAIL,
-    11.2,
-    11.8,
-    13.,
-    16.,
-    20.,
-    30.,
-    42.,
-    60.,
-    90.,
-];
+use road::EDGES;
+pub use road::snow_height;
 const ROWS: usize = SIZE as usize * 2 + 1;
 const COLS: usize = EDGES.len();
 /// Height of the rendered triangles. Suspension follows the continuous
 /// road, but decals must interpolate the same three vertices as the GPU.
 pub fn pavement_height(p: Vec3) -> f32 {
-    let s = (-p.z * 2.).floor() * 0.5;
-    let v = (-p.z - s) * 2.;
-    let x = p.x - (road::center(s) * (1. - v) + road::center(s + 0.5) * v);
-    let col = EDGES.partition_point(|edge| *edge < x).clamp(1, COLS - 1);
-    let (a, b) = (EDGES[col - 1], EDGES[col]);
-    let u = ((x - a) / (b - a)).clamp(0., 1.);
-    let h0 = road::height(s, a);
-    let h1 = road::height(s + 0.5, b);
-    if u > v {
-        (1. - u) * h0 + (u - v) * road::height(s, b) + v * h1
-    } else {
-        (1. - v) * h0 + (v - u) * road::height(s + 0.5, a) + u * h1
-    }
+    snow_height(p, 0.)
 }
 const TREES_PER_SIDE: usize = 142;
 pub const NEAR_TREES: usize = 32;
@@ -82,7 +42,12 @@ fn ground(start: f32) -> Mesh {
                 p: curr[j].to_array(),
                 n: across.cross(along).normalize().to_array(),
                 rgb: [1.; 3],
-                props: [0.6, 0.12, 10., 0.],
+                props: [
+                    (road::bank(s, x + 0.05) - road::bank(s, x - 0.05)) * 10.,
+                    (road::bank(s + 0.05, x) - road::bank(s - 0.05, x)) * 10.,
+                    10.,
+                    road::bank(s, x),
+                ],
                 uv: [x, s],
             });
             if i + 1 < ROWS && j + 1 < COLS {
@@ -330,7 +295,10 @@ mod tests {
                 (7000, 24000)
             };
             assert!(
-                m.vertices.len() <= vertices && m.indices.len() <= indices,
+                // Six extra longitudinal strips shape the drifts. Keep the
+                // original allowance for props, houses and structures.
+                m.vertices.len() <= vertices + 6 * ROWS
+                    && m.indices.len() <= indices + 36 * (ROWS - 1),
                 "tile {id}: {} vertices, {} indices",
                 m.vertices.len(),
                 m.indices.len()

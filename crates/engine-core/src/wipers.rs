@@ -44,6 +44,11 @@ pub struct Wipers {
     duration: f32,
     since_park: f32,
     last_duration: f32,
+    // Integrated snowfall per stroke. Elapsed time alone causes the
+    // wiped area to ice over again when it has stopped snowing.
+    snow_since_park: f32,
+    stroke_snow: f32,
+    last_snow: f32,
 }
 impl Default for Wipers {
     fn default() -> Self {
@@ -54,6 +59,9 @@ impl Default for Wipers {
             duration: 0.,
             since_park: 15.,
             last_duration: 1.,
+            snow_since_park: 15.,
+            stroke_snow: 0.,
+            last_snow: 0.,
         }
     }
 }
@@ -87,6 +95,9 @@ impl Wipers {
             self.last_duration,
         ]
     }
+    pub fn exposure(self) -> [f32; 4] {
+        [self.snow_since_park, self.stroke_snow, self.last_snow, 0.]
+    }
     pub fn sound(self) -> (f32, f32) {
         if !self.moving() {
             return (0., 1.);
@@ -116,15 +127,19 @@ impl Wipers {
             return;
         }
         let mut left = dt.min(0.25);
+        let snowfall =
+            (w.precip * (0.93 + 0.012 * speed.abs())).clamp(0., 1.) * (-w.temp * 1.6).clamp(0., 1.);
         self.indicator = (self.indicator - left).max(0.);
         while left > 0. {
             if !self.moving() {
                 let Some((period, delay)) = self.cycle_times(w, speed) else {
                     self.since_park = (self.since_park + left).min(15.);
+                    self.snow_since_park = (self.snow_since_park + left * snowfall).min(15.);
                     return;
                 };
                 let wait = left.min((delay - self.since_park).max(0.));
                 self.since_park += wait;
+                self.snow_since_park = (self.snow_since_park + wait * snowfall).min(15.);
                 left -= wait;
                 if left <= 0. {
                     return;
@@ -133,11 +148,16 @@ impl Wipers {
             }
             let step = left.min(self.duration - self.elapsed);
             self.elapsed += step;
+            self.stroke_snow += step * snowfall;
+            self.snow_since_park = (self.snow_since_park + step * snowfall).min(15.);
             self.since_park = (self.since_park + step).min(15.);
             left -= step;
             if self.elapsed >= self.duration {
                 self.since_park = 0.;
                 self.last_duration = self.duration;
+                self.snow_since_park = 0.;
+                self.last_snow = self.stroke_snow;
+                self.stroke_snow = 0.;
                 self.duration = 0.;
                 self.elapsed = 0.;
             }
@@ -147,6 +167,22 @@ impl Wipers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cleared_snow_cannot_reappear_during_a_dry_spell() {
+        let mut w = Wipers::default();
+        for _ in 0..80 {
+            w.advance(0.02, Weather::new(4, 14., 1.), 0.);
+        }
+        for _ in 0..90 {
+            w.advance(0.02, Weather::new(0, 14., 1.), 0.);
+        }
+        let before = w.exposure();
+        assert!(!w.moving() && before[0] == 0. && before[2] > 0.);
+        for _ in 0..1200 {
+            w.advance(0.02, Weather::new(0, 14., 1.), 0.);
+        }
+        assert_eq!(before, w.exposure());
+    }
     #[test]
     fn switch_off_finishes_the_current_stroke_and_parks() {
         let snow = Weather::new(4, 16., 1.);

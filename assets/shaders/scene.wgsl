@@ -2,7 +2,7 @@ struct Globals {
     vp:mat4x4f, sky_rays:mat4x4f, near_sun:mat4x4f, far_sun:mat4x4f,
     eye:vec4f, sun:vec4f, air:vec4f, climate:vec4f, paint:vec4f,
     car:vec4f, ahead:vec4f, prefs:vec4f,
-    models:array<mat4x4f,18>,
+    models:array<mat4x4f,22>,
     motion:vec4f, wheels:array<vec4f,4>,traffic:array<vec4f,5>,
     instruments:vec4f,
     ends:array<vec4f,6>, sides:array<vec4f,6>,
@@ -13,7 +13,11 @@ struct Globals {
     chimneys:array<vec4f,12>,
     probe_origins:array<vec4f,6>,
     water:vec4f,
-    wipe:vec4f, arcs:array<vec4f,2>, cut:vec4f, curve:array<vec4f,12>, rest:array<vec4f,25>,
+    wipe:vec4f, exposure:vec4f, arcs:array<vec4f,2>, cut:vec4f, curve:array<vec4f,12>, rest:array<vec4f,25>,
+    optics:vec4f, signals:array<vec4f,6>, cabin_sources:array<vec4f,4>,
+    equipment:vec4f, winter:vec4f, fittings:vec4f, panels:array<vec4f,2>,
+    rims:array<vec4f,4>, hubs:array<vec4f,4>,
+    glass_origin:array<vec4f,6>, glass_repeat:array<vec4f,6>,
 }
 @group(0) @binding(0) var<uniform> g:Globals;
 @group(0) @binding(1) var spruce:texture_2d<f32>;
@@ -57,6 +61,7 @@ fn scene(v:Vertex)->Vary{
     var props=v.props;var rgb=v.rgb;
     if(v.props.z<10.){
         var bone=u32(v.props.w);
+        var detached=false;
         props.w=f32(v.instance);
         if(v.instance>0u){
             if(bone>0u&&bone<5u){
@@ -70,6 +75,58 @@ fn scene(v:Vertex)->Vary{
             if(v.props.z==1.){rgb=select(vec3f(0.055,0.073,0.09),vec3f(0.65,0.69,0.72),v.instance%2u==0u);}
         }else{
             if(v.props.z==1.){rgb=g.paint.xyz;}
+            if v.props.z==0. && bone>=1u && bone<=4u && g.equipment.x>0.5 {
+                let metal=array<vec3f,3>(vec3f(0.048,0.058,0.072),vec3f(0.445,0.215,0.073),vec3f(0.72,0.76,0.81));
+                rgb=metal[min(u32(g.equipment.x)-1u,2u)];
+                props.x=select(0.32,0.16,g.equipment.x>2.5);
+                props.y=0.93;
+            }
+            if bone>=1u && bone<=4u && g.rims[bone-1u].z>0. {
+                // Plastic deformation in the rotating wheel's own space.
+                let id=bone-1u;
+                let local=p-g.wheels[id].xyz;
+                let d=g.rims[id];
+                let r=max(0.0001,length(local.yz));
+                let dir=local.yz/r;
+                let zone=smoothstep(0.73,0.996,dot(dir,d.xy));
+                let lip=smoothstep(0.093,0.266,r);
+                let bead=1.-smoothstep(0.282,0.357,r);
+                let fold=zone*lip*d.z;
+                let face=smoothstep(-0.09,0.08,local.x*sign(p.x));
+                let crush=fold*(0.014+0.026*face)*bead;
+                p-=vec3f(sign(p.x)*crush,dir*fold*(0.007+0.023*bead));
+                let tangent=vec2f(-dir.y,dir.x);
+                n=normalize(n+vec3f(0.,tangent*dot(tangent,d.xy)*fold*bead*1.86));
+                if v.props.z==0. {
+                    let scuff=fold*face*smoothstep(0.237,0.274,r);
+                    rgb=mix(rgb,vec3f(0.65,0.63,0.57),scuff);
+                    props.x+=0.41*scuff;
+                }
+            }
+            if v.props.z==8. && v.uv.x>=0. && bone==0u && g.equipment.w>0.5 {
+                let leather=array<vec3f,3>(vec3f(0.86,0.794,0.69),vec3f(0.46,0.154,0.054),vec3f(0.066,0.077,0.095));
+                // Keep the grab handles, console, window sill and door pockets
+                // graphite. Upholstery follows the seats and the door inserts.
+                let side=smoothstep(0.655,0.737,abs(p.x));
+                let seats=smoothstep(0.25,0.405,p.y)*(1.-smoothstep(1.11,1.26,p.y))
+                    *smoothstep(-0.445,-0.18,p.z)*max(smoothstep(0.115,0.18,abs(p.x)),smoothstep(0.48,0.64,p.z));
+                let insert=smoothstep(0.405,0.50,p.y)*(1.-smoothstep(0.728,0.805,p.y));
+                let weight=mix(seats,insert*0.76,side);
+                rgb=mix(rgb,leather[min(u32(g.equipment.w)-1u,2u)],weight*0.94);
+                props.x=mix(props.x,select(0.58,0.94,g.equipment.w>2.5),weight);
+                props.y*=1.-weight;
+            }
+            if v.uv.x< -6.5 {
+                let rear=v.uv.x< -7.5;
+                if select(g.fittings.x,g.fittings.y,rear)<0.5 {p=vec3f(0.);}
+            }
+            if bone>=20u && select(g.fittings.x,g.fittings.y,bone==21u)>0.5 {
+                // Once free, the rigid shell uses its own contact profile.
+                // Further deformation of the car must not move this mesh.
+                detached=true;
+                // A separated fascia has no connection to the lighting circuit.
+                if v.props.z==4. || v.props.z==5. {props.z=0.;rgb=vec3f(0.065,0.052,0.04);}
+            }
         }
         // Open the missing scuttle on the player car. Move the entire
         // folded lip, including the underside, as one piece.
@@ -82,15 +139,30 @@ fn scene(v:Vertex)->Vary{
                 object=p;
             }
         }
-        if(v.props.w==0. && v.props.z!=7. && damaged(v.instance)){
+        if(!detached && (v.props.w==0. || v.props.w>=20.) && v.props.z!=7. && v.uv.x> -6.5 && damaged(v.instance)){
             let body=crumple(p,n,v.instance);
             p=body[0]; n=body[1];
         }
         let model=g.models[bone];
         p=(model*vec4f(p,1.)).xyz;
         n=(model*vec4f(n,0.)).xyz;
+        if v.instance==0u && v.props.z==9. && g.rims[bone-1u].z>0. {
+            // The tread turns. Its contact patch remains at road level.
+            let floor=g.hubs[bone-1u].w;
+            let flat=g.rims[bone-1u].w;
+            let height=p.y-floor;
+            let squat=1.-smoothstep(-0.024,0.080,height);
+            let wall=smoothstep(0.065,0.113,abs(object.x));
+            p+=model[0].xyz*sign(object.x)*wall*0.036*squat*flat;
+            p.y=floor+max(0.,height)*smoothstep(-0.012,0.022,height);
+            n=normalize(mix(n,vec3f(0.,-1.,0.),(1.-wall)*squat*0.72));
+        }
     }else{
         p-=g.car.xyz;
+        if v.props.z==10. && g.winter.y>0. {
+            p.y+=v.props.w*g.winter.y;
+            n=normalize(n+vec3f(-v.props.x,0.,v.props.y)*g.winter.y);
+        }
         if v.props.z==21. {
             p.y+=rope_height(v.uv.x);
         }else if (v.props.z==19. || v.props.z==20.) && v.props.w!=0. {
@@ -218,11 +290,11 @@ fn pbr(n:vec3f,v:vec3f,base:vec3f,metal:f32,rough:f32,p:vec3f,local:vec4f)->vec3
 // The two guides approximate a bicycle path on level pavement.
 fn backup_image(q:vec2f)->vec3f{
     let uv=vec2f(0.5-(q.x-0.5)*0.63,q.y);
-    let live=textureSampleLevel(rear_image,linear_s,uv,0.).rgb;
+    let live=rear_tap(uv,vec2f(0.),vec2f(768.,288.));
     let sy=(1.-2.*uv.y)*0.373885;
     let t=1.24/max(0.02,0.077-sy);
     let z=t*(1.+0.077*sy);
-    let size=vec2f(textureDimensions(rear_image));
+    let size=vec2f(768.,288.);
     let x=(0.5-uv.x)*2.0*0.373885*(size.x/size.y)*t;
     let wheelbase=max(0.5,abs(g.wheels[0].z-g.wheels[2].z));
     let curvature=tan(g.motion.w)/wheelbase;
@@ -297,6 +369,19 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
     let fine=select(0.,0.73*beads(plane,56.,0.),g.water.w>1.);
     return (fine+0.84*beads(slide,34.,1.))*smoothstep(0.025,0.8,g.climate.x);
 }
+// Shared by glass and painted surfaces. Seed tiny flecks immediately,
+// then grow patches around them as the physical snow load increases.
+fn settled_snow(p:vec3f, mass:f32, grains:f32)->f32{
+    let drift_noise=noise(p.xz*7.7+vec2f(2.1,-4.2));
+    let spun=mat2x2f(0.82,0.572,-0.572,0.82)*p.xz;
+    let fine=0.63*noise(spun*49.7)+0.37*noise(p.xz*113.+drift_noise);
+    let clumps=clamp(0.39*drift_noise+0.28*fine+0.33*grains,0.,1.);
+    let load=clamp(mass,0.,1.);
+    let flecks=smoothstep(0.49,0.89,0.65*fine+0.35*grains);
+    let cover=smoothstep(0.66,1.02,clumps+0.84*load);
+    return clamp((0.07+0.43*flecks)*(1.-exp2(-8.*load))+
+        cover*smoothstep(0.,0.22,load),0.,1.);
+}
 @fragment fn surface(i:Vary)->@location(0) vec4f{
     // Interpolate position before adding the world origin. Screen-space
     // derivatives must be measured here, especially on leather and paint.
@@ -316,6 +401,22 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         let under=max(abs(local.x)/1.12,abs(local.y)/2.49);
         let contact=length((abs(local)-vec2f(0.79,1.445))/vec2f(0.35,0.39));
         ao=(0.065+0.935*smoothstep(0.52,1.26,under))*(0.1+0.9*smoothstep(0.1,1.1,contact));
+        // Local contact occlusion remains visible after dusk or with
+        // sun shadows disabled. Project the shell along its actual axis.
+        if any(g.fittings.xy>vec2f(0.5)) {
+            for(var k=0u;k<2u;k++){
+                if g.fittings[k]<0.5 {continue;}
+                let model=g.models[20u+k];
+                let delta=rel-g.panels[k].xyz;
+                if dot(delta,delta)>2.25 {continue;}
+                let axis=model[0].xyz;
+                let along=clamp(dot(delta,axis),-0.77,0.77);
+                let separation=delta-along*axis;
+                let footprint=dot(separation.xz,separation.xz);
+                let falloff=1.-smoothstep(0.18,0.68,abs(separation.y));
+                ao*=1.-0.74*falloff*exp2(-footprint*13.8);
+            }
+        }
         ao*=0.66+0.34*smoothstep(0.,0.85,abs(d-10.8));
         ao*=i.rgb.x*(1.-0.25*smoothstep(10.8,16.,d));
         // The extra green channel on the snow is baked lamplight falloff.
@@ -340,7 +441,7 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
                 let coord=vec2f(dot(delta,car_mat[0].xyz),dot(delta,car_mat[2].xyz));
                 let r=max(abs(coord.x)/1.14,abs(coord.y)/2.54);
                 ao*=0.12+0.88*smoothstep(0.54,1.31,r);
-                glow+=rear_spill(coord,k+1u,g.traffic[k].y);
+                glow+=rear_spill(coord,k+1u,g.traffic[k].y)+indicator_pool(coord,k+1u);
                 if coord.y< -2. && coord.y> -38. && g.sun.w<1. {
                     let lateral=coord.x/(1.18-coord.y*0.36);
                     let fall=smoothstep(2.,5.,-coord.y)*(1.-smoothstep(17.,38.,-coord.y))*(1.-smoothstep(7.5,8.5,d));
@@ -354,12 +455,14 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
                 }
             }
         }
-        if g.climate.w>0.5 || g.ahead.w>0. || g.motion.x< -0.2 {
+        glow+=indicator_pool(vec2f(local.x,-local.y),0u);
+        let flash=g.signals[0].x+g.signals[0].y>0.;
+        if g.climate.w>0.5 || g.ahead.w>0. || g.motion.x< -0.2 || flash {
             glow+=rear_spill(vec2f(local.x,-local.y),0u,g.ahead.w);
             if wet>0. {
                 let view=g.eye.xyz-g.car.xyz;
                 let eye=vec2f(dot(view,vec3f(-g.ahead.z,0.,g.ahead.x)),-dot(view,g.ahead.xyz));
-                if eye.y>0. || g.paint.w>0.5 {
+                if eye.y>0. || g.paint.w>0.5 || flash {
                     glow+=streaks(vec2f(local.x,-local.y),eye,dot(view,g.models[0][1].xyz),wet,road.slope,0u,g.ahead.w);
                 }
             }
@@ -491,10 +594,30 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         let reflection=sky*(0.012+0.14*facet)+vec3f(0.94,0.973,1.)*light*silver;
         return vec4f(reflection,1.);
     }
+    if kind==0. && i.uv.x< -4.5 && i.uv.x> -5.5 {
+        glow+=vec3f(0.32,0.51,0.62)*(0.14+0.28*g.paint.w);
+    }
     if(kind==8.){
         if i.props.w==0. {
             let local_n=vec3f(dot(n,g.models[0][0].xyz),dot(n,g.models[0][1].xyz),dot(n,g.models[0][2].xyz));
             glow+=cabin_fill(i.object,local_n)*(1.-g.sun.w)*0.34;
+            if g.winter.z>0.001 {
+                let delta=vec3f(0.,1.302,0.034)-i.object;
+                let distance2=dot(delta,delta);
+                let diffuse=max(0.,dot(local_n,delta)*inverseSqrt(distance2+0.0001));
+                let mask=(0.16+0.84*diffuse)*smoothstep(0.13,0.88,i.object.y);
+                let lit=(0.018+base*0.48)*mask/(0.56+2.7*distance2);
+                glow+=vec3f(1.,0.74,0.45)*lit*g.winter.z;
+                if i.uv.x< -5.5 {glow+=vec3f(2.6,1.96,1.23)*g.winter.z;}
+            }
+            // A slim, indirect light under the dashboard and along the doors.
+            if g.paint.w>0. && g.sun.w<0.7 && i.object.y>0.62 && i.object.y<0.94 {
+                let depth=abs(i.object.z+0.743);
+                let side=smoothstep(0.70,0.79,abs(i.object.x));
+                let gate=max(side,1.-smoothstep(0.05,0.22,depth));
+                let strip=abs(i.object.y-0.795+0.022*max(0.,i.object.z+0.26));
+                glow+=vec3f(0.024,0.073,0.127)*exp2(-strip*65.)*gate*(1.-g.sun.w);
+            }
             // Cool bounce from the footwell. The moving pads cast soft
             // shadows onto the mat under the steering column.
             if i.object.y<0.58 && i.object.z< -0.64 && i.object.x<0. {
@@ -519,7 +642,7 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         base*=mix(0.64+grain.b*0.84,0.83+grain.b*0.43,cloth);
         ao*=0.53+0.47*smoothstep(0.31,1.10,i.object.y);
     }
-    if kind==0. && i.uv.x< -1.5 {
+    if kind==0. && i.uv.x< -1.5 && i.uv.x> -2.5 {
         let grain=material_tex(i.object*vec3f(2.4,31.,3.),3);
         rough=max(rough,0.53)+0.13*grain.b;
         base*=0.80+0.31*grain.b;
@@ -533,18 +656,37 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         let angle=atan2(i.object.y,i.object.z);
         let grooves=smoothstep(0.34,0.356,radius)*max(1.-smoothstep(0.035,0.12,split),
             smoothstep(0.78,0.96,cos(angle*62.+abs(i.object.x)*74.)));
-        let cut=grooves*(1.-smoothstep(0.002,0.023,length(fwidth(i.object))));
+        let compound=select(0.,g.equipment.z,i.props.w==0.);
+        let shoulder=smoothstep(0.31,0.352,radius);
+        let siping=1.-smoothstep(0.055,0.139,abs(fract(angle*19.+abs(i.object.x)*21.)-0.5));
+        let winter_pattern=select(grooves,max(0.65*grooves,siping*shoulder),compound>0.5);
+        let cut=winter_pattern*(1.-smoothstep(0.002,0.023,length(fwidth(i.object))));
         base*=0.63+rubber.b+0.39*rim-0.57*cut;
         rough=0.76+0.34*(rubber.a-0.5)-rim*0.18;
         n=bump(n,i.p,0.0009*rubber.b+0.0006*rim-0.0026*cut);
+        if compound>0.5 {
+            let line=1.-smoothstep(0.001,0.003,abs(radius-0.305));
+            let ink=select(vec3f(0.24,0.3,0.35),vec3f(0.41,0.38,0.29),compound>1.5);
+            base=mix(base,ink,line*0.68);
+            if compound>1.5{
+                let pin=vec2f(fract(angle*9.39)-0.5,(abs(i.object.x)-0.084)*22.);
+                let stud=(1.-smoothstep(0.038,0.122,length(pin)))*shoulder;
+                base=mix(base,vec3f(0.57,0.59,0.61),stud);
+                metal=mix(metal,0.93,stud);
+            }
+        }
     }
     let car_id=u32(clamp(i.props.w,0.,5.));
     let use_probe=car_id==0u && g.probe_origins[0].w>0.5;
     var local=vec4f(0.);
+    // Model component IDs are constant on every triangle, including
+    // the front quarter by the mirrors and the top corners at the seal.
+    let pane=round(i.uv.y);
+    let front_glass=pane==1.;
     let exterior=car_id==0u && g.instruments.w<0.5 && kind>=1. && kind<=3.;
     var wet_coat=0.;
     var drops=0.;
-    if exterior && !(kind==2. && front_pane(i.object)) && g.climate.z>0. && g.climate.x>0. {
+    if exterior && !(kind==2. && front_glass) && g.climate.z>0. && g.climate.x>0. {
         wet_coat=smoothstep(0.,0.74,g.climate.x);
         if g.water.w>0. {
             drops=rain_skin(i.object,n)*(1.-smoothstep(8.,14.,distance(p,g.eye.xyz)));
@@ -556,7 +698,8 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         let scatter=material_tex(i.object*3.5,0);
         let arch=abs(abs(i.object.z)-abs(g.wheels[0].z));
         let skirt=1.-smoothstep(0.16,0.64,i.object.y-0.27*(spray_map.a-0.5)-0.18*(1.-smoothstep(0.25,0.75,arch)));
-        let salt=skirt*smoothstep(0.24,0.73,0.52*spray_map.b+0.49*scatter.b)*(0.11+0.74*g.air.w);
+        let dust=select(g.air.w,g.winter.x,car_id==0u);
+        let salt=skirt*smoothstep(0.24,0.73,0.52*spray_map.b+0.49*scatter.b)*(0.11+0.74*dust);
         base=mix(base,vec3f(0.31,0.305,0.29),salt);
         metal=0.49-0.34*salt;
         rough=0.205+salt*0.54+0.022*(scatter.a-0.5)-0.069*wet_coat;
@@ -571,6 +714,14 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         let clearcoat=select(environment(reflected,0.075),local.rgb,use_probe);
         glow+=clearcoat*coat*(1.-salt);
         ao*=0.42+0.58*smoothstep(0.18,0.92,i.object.y);
+        if car_id==0u && g.winter.x>0.001 {
+            let up=dot(n,g.models[0][1].xyz);
+            let coverage=smoothstep(0.2,0.86,up)*smoothstep(0.45,0.84,i.object.y);
+            let powder=coverage*settled_snow(i.object,g.winter.x,0.6*spray_map.b+0.4*scatter.b);
+            base=mix(base,vec3f(0.78,0.84,0.91)*(0.86+0.29*spray_map.b),powder);
+            rough=mix(rough,0.93,powder);metal*=1.-powder;glow*=1.-powder;
+            local.a*=1.-powder;
+        }
         if(damaged(car_id)){
             let wear=abrasion(i.object,car_id);
             base=mix(base,vec3f(0.026,0.029,0.038),wear.x);
@@ -589,17 +740,56 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         if use_probe {local=vec4f(probe_light(i.p,reflected,0.06),0.94);}
         glow=select(environment(reflected,0.07),local.rgb,use_probe)
             *(0.22+fres*0.68+select(0.,0.098,exterior)+0.66*drops);
-        if exterior && g.climate.z<0. && g.air.w>0.1 && i.object.y>0.79 {
+        if car_id==0u && pane>=4. && g.winter.x>0.001 {
             // Trace the lower seal where meltwater collects on side glass.
             let uv=i.object.zy;
             let pits=material_tex(i.object*vec3f(2.6,3.8,2.6),1);
-            let edge=abs(uv.y-(0.865+0.034*uv.x+0.062*(pits.b-0.4)+0.025*noise(uv*16.)));
-            let frost=(1.-smoothstep(0.015,0.15,edge))*smoothstep(0.58,0.78,abs(i.object.x))
-                *smoothstep(0.1,0.7,g.air.w)*smoothstep(0.21,0.71,pits.b);
+            let lower=0.956+0.067*uv.x+0.024*uv.x*uv.x;
+            let pillar=0.954+0.55*(uv.x+0.82)-uv.y;
+            let upper=1.347-0.24*(uv.x-0.39)*(uv.x-0.39)-uv.y;
+            let inset=0.042*(pits.b-0.4)+0.016*noise(uv*16.);
+            let sill=1.-smoothstep(0.01,0.136,uv.y-lower-inset);
+            let edge=1.-smoothstep(0.,0.047,min(upper,pillar)-inset);
+            let frost=max(sill,0.54*edge)*smoothstep(0.,0.59,g.winter.x)*smoothstep(0.2,0.70,pits.b);
             alpha=mix(alpha,0.87,frost);
             glow+=g.ambient.rgb*vec3f(0.67,0.8,0.97)*frost;
         }
-        if kind==2. && front_pane(i.object) {
+        if car_id==0u && pane>=2. {
+            let roof=pane==2.;
+            let rear=pane==3.;
+            let tint=g.equipment.y/3.*select(0.37,0.82,exterior);
+            alpha=mix(alpha,0.97,tint);
+            glow*=1.-0.77*tint;
+            base*=1.-0.74*tint;
+            if (roof || rear) && g.winter.x>0.001 {
+                let skyward=abs(dot(n,g.models[0][1].xyz));
+                let grain=material_tex(i.object*2.7,1).b;
+                let top=smoothstep(1.235,1.335,i.object.y);
+                let mass=g.winter.x*mix(0.72,1.10,top);
+                let layer=smoothstep(0.39,0.86,skyward)*settled_snow(i.object,mass,grain);
+                alpha=mix(alpha,0.98,layer);
+                glow*=1.-layer;metal*=1.-layer;
+                local.a*=1.-layer;rough=mix(rough,0.93,layer);
+                base=mix(base,vec3f(0.78,0.84,0.91)*(0.86+0.29*grain),layer);
+            }
+        }
+        if pane>=1. && car_id==0u && g.optics.y>0.005 {
+            let wet=condensation(i.object,front_glass);
+            let frost_light=g.ambient.rgb*vec3f(1.37,1.5,1.63)+vec3f(0.05,0.068,0.087);
+            glow=mix(glow,frost_light,wet);
+            alpha=mix(alpha,0.94,wet);
+            rough=mix(rough,0.84,wet);
+        }
+        if kind==2. && front_glass {
+            if car_id==0u && g.water.w<0.5 && g.optics.w>0.001 {
+                // No refraction target on the lowest effects setting.
+                let q=vec2f(i.object.x,(i.object.z+1.25)*1.08);
+                let flux=min(since_blade(q,0u).w,since_blade(q,1u).w);
+                let frost=(1.-exp2(-flux*1.18))*g.optics.w*(1.-0.64*g.optics.z)
+                    *smoothstep(0.37,0.83,0.48*noise(q*86.)+0.52*noise(q*23.));
+                glow+=g.ambient.rgb*0.68*frost;
+                alpha=mix(alpha,0.89,frost);
+            }
             // Staggered ceramic frit at the top seal, in glass coordinates.
             let inset= -i.object.z-0.279+0.31*i.object.x*i.object.x;
             let grid=vec2f(i.object.x,inset)*176.;
@@ -615,11 +805,23 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
             glow*=1.-0.89*frit;
             base=mix(base,vec3f(0.004,0.005,0.006),frit);
         }
-        if(damaged(car_id)){
-            let cracks=fracture(i.object,car_id);
-            alpha=mix(alpha,0.86,cracks);
+        if pane>=1. && damaged(car_id) {
+            let cracks=fracture(i.object,car_id,pane);
+            if cracks<0. {discard;}
+            alpha=mix(alpha,0.94,cracks);
             glow+=vec3f(0.52,0.68,0.79)*cracks*(0.28+0.72*g.sun.w);
         }
+    }
+    // A small fraction of projector light scatters inside the cover.
+    // The recessed bulb itself can be occluded at a three-quarter angle.
+    if kind==2. && i.object.z< -1.65 && i.object.y>0.59 && i.object.y<0.855
+        && abs(i.object.x)>0.42 && (car_id>0u || g.paint.w>0.5) {
+        let ax=abs(i.object.x);
+        let lens=lamp(select(g.ends[car_id].x,g.ends[car_id].y,i.object.x>0.));
+        let offset=vec2f((ax-0.652)*10.5,(i.object.y-0.674-0.17*(ax-0.652))*34.);
+        let hot=exp2(-dot(offset,offset));
+        let drl=exp2(-pow(abs((i.object.y-0.724-0.28*(ax-0.652))*92.),2.));
+        glow+=vec3f(0.78,0.895,1.)*lens*(0.14+hot*2.6+drl*1.6);
     }
     if((kind==4.||kind==5.||kind==2.||kind==3.) && abs(i.object.z)>1.77 && i.object.y<0.98){
         let broken=1.-lamp(panel_load(i.object,car_id).x);
@@ -650,7 +852,8 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
             let coverage=1.+2.35*smoothstep(10.,31.,range)*view_gain;
             let low=1.48+view_gain*(1.15+8.8*projector)*coverage;
             let running=mix(1.46,0.81,bumper)*led;
-            let source=mix(low,running,max(strip,bumper));
+            let high=select(0.,g.optics.x,car_id==0u);
+            let source=mix(low*(1.+high*view_gain*1.1),running,max(strip,bumper));
             glow=vec3f(0.78,0.91,1.)*source*lamp(select(g.ends[car_id].x,g.ends[car_id].y,i.object.x>0.));
         }else if i.object.z>0. {
             let panel=vec2f(abs(i.object.x)-0.514,i.object.y-0.884);
@@ -675,8 +878,20 @@ fn rain_skin(p:vec3f,n:vec3f)->f32{
         let power=tail_power(car_id,brake)+select(0.,3.7*brake,i.object.y>0.7);
         glow=vec3f(1.,0.009,0.002)*power*lamp(select(g.ends[car_id].z,g.ends[car_id].w,i.object.x>0.));
     }
+    if (kind==4. || kind==5.) && abs(i.object.z)>1.77 {
+        let side=select(0u,1u,i.object.x>0.);
+        let front=i.object.z<0.;
+        let intact=lamp(g.ends[car_id][side+select(2u,0u,front)]);
+        let active_led=g.signals[car_id][side]*intact;
+        let ax=abs(i.object.x);
+        let outer=smoothstep(0.61,0.70,ax);
+        let strip=select(1.-smoothstep(0.025,0.059,abs(i.object.y-0.862)),
+            max(smoothstep(0.67,0.724,i.object.y),1.-smoothstep(0.45,0.56,i.object.y)),front);
+        let led=0.91+0.09*cos(ax*446.);
+        glow=mix(glow,vec3f(6.6,1.31,0.027)*led,outer*strip*active_led);
+    }
     if kind==6. {
-        if car_id==0u && g.instruments.w>0.5 {return mirror_surface(i.uv);}
+        if car_id==0u && g.instruments.w>0.5 {return mirror_surface(i.uv,i.object.x);}
         if g.prefs.y<0.5 {return vec4f(base,alpha);}
         // Outside the driver's seat use the reflected environment, never
         // the player's rear camera (also applies to cars in the rear feed).
@@ -773,7 +988,8 @@ struct Particle{@builtin(position) clip:vec4f, @location(0) uv:vec2f, @location(
     }
     let a=f32(id);
     let r=vec4f(hash(vec2f(a,6.1)),hash(vec2f(7.7,a)),hash(vec2f(a,10.3)),hash(vec2f(3.6,a)));
-    let speed=smoothstep(0.7,30.,abs(velocity));
+    let digging=select(0.,g.winter.w*slip,owner==0u);
+    let speed=max(smoothstep(0.7,30.,abs(velocity)),digging*0.53);
     let wet=g.climate.z>0.;
     let right=vec3f(-forward.z,0.,forward.x);
     let back=select(1.,-1.,velocity<0.);

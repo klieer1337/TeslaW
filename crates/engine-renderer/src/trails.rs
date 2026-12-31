@@ -38,16 +38,21 @@ impl Trails {
             self.count = 0;
             return;
         }
+        let rot = c.rot();
+        let hub = |i| c.pos + rot * c.bent_hub(f.vehicle, i);
+        if let Some(old) = self.previous {
+            let delta = (hub(0) - old[0]) * Vec3::new(1., 0., 1.);
+            if delta.length_squared() < 0.135 * 0.135 {
+                return;
+            }
+        }
         let now = [0, 1, 2, 3].map(|i| {
-            let mut p = c.pos + c.rot() * f.vehicle.hub(i);
-            p.y = engine_scene::pavement_height(p) + 0.009;
+            let mut p = hub(i);
+            p.y = engine_scene::snow_height(p, f.weather.cover) + 0.009;
             p
         });
         if let Some(old) = self.previous {
             let d = now[0].distance(old[0]);
-            if d < 0.135 {
-                return;
-            }
             if d < 5.
                 && (f.weather.cover > 0.08
                     || c.slip() > 0.19

@@ -687,6 +687,8 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                 s if s.starts_with("glacier") => [0.038, 0.076, 0.125],
                 _ => [0.54, 0.58, 0.62],
             },
+            customization: Default::default(),
+            optics: Default::default(),
             lights: (optics && name != "optics_off")
                 || (name.starts_with("squall_") && name != "squall_fog_off")
                 || name.starts_with("glare_")

@@ -369,6 +369,18 @@ fn pool(m: &mut Mesh, light: Vec3, radius: f32, power: f32, shade: f32) {
     }
 }
 
+fn bulb(post: Vec3, side: f32) -> Vec3 {
+    post + Vec3::Y * (5.25 - 0.56) - Vec3::X * side * 1.11
+}
+fn lantern_base(start: f32, side: f32) -> Vec3 {
+    point(start + 11., side * 14.1)
+}
+/// Nearest possible lamp per verge. Its influence is zero at the tile seam.
+pub fn roadside_bulb(station: f32, side: f32) -> Option<Vec3> {
+    let id = ((station - 11.) / super::SIZE as f32).round() as i32;
+    plot(id, side).then(|| bulb(lantern_base((id * super::SIZE) as f32, side), side))
+}
+
 fn lantern(m: &mut Mesh, p: Vec3, side: f32) {
     let y = Vec3::Y;
     let x = -side * Vec3::X;
@@ -387,7 +399,7 @@ fn lantern(m: &mut Mesh, p: Vec3, side: f32) {
         SNOW,
         POWDER,
     );
-    let lamp = post + x * 1.11 - y * 0.56;
+    let lamp = bulb(p, side);
     beam(m, lamp, lamp + y * 0.55, 0.07, 0.07, INK, 11.);
     block(m, lamp, x * 0.165, z * 0.165, 0.4, [1., 0.46, 0.165], BULB);
     for sign in [-1., 1.] {
@@ -453,7 +465,7 @@ pub(super) fn populate(m: &mut Mesh, id: i32, start: f32) -> [Option<Vec3>; 2] {
         chimneys[index] = Some(chimney);
         pool(m, origin, 11., 0., 0.67);
         pool(m, origin + front * 6., 8.3, 0.42, 0.1);
-        let post = point(start + 11., side * 14.1);
+        let post = lantern_base(start, side);
         lantern(m, post, side);
         // Low split rail fence set back from the metal road barrier.
         for group in [0., 24.] {

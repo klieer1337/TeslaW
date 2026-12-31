@@ -2,7 +2,7 @@
 use super::{Mesh, Vec3};
 
 /// Bevelled, rounded rectangle following the arch across the roof.
-fn pad(mesh: &mut Mesh, center: Vec3, size: Vec3, radius: f32, tint: [f32; 3]) {
+pub(super) fn pad(mesh: &mut Mesh, center: Vec3, size: Vec3, radius: f32, tint: [f32; 3]) {
     let half = size * 0.5;
     let bevel = (radius * 0.4).min(half.y * 0.83);
     let point = |i: usize, level: f32, cut: f32| {

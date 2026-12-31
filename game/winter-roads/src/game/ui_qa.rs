@@ -257,7 +257,131 @@ impl Game {
                 self.tap(self.settings.binds[5]);
             }
             705 => return Some("lights-outside"),
-            706.. => self.quit = true,
+            706 => {
+                self.settings.hour = 23;
+                self.settings.weather = 0;
+                self.settings.adaptive_lights = true;
+                self.start_drive(false);
+                self.rig.mode = 1;
+                self.tap(self.settings.binds[13]);
+                self.tap(self.settings.binds[14]);
+                self.tap(self.settings.binds[17]);
+            }
+            724 => {
+                assert!(self.night.optics.high > 0.8 && self.night.heating);
+                assert_eq!(self.night.optics.blink, [true, false]);
+                return Some("night-switches");
+            }
+            725 => {
+                self.tap(self.settings.binds[15]);
+                assert_eq!(self.night.optics.blink, [false, true]);
+                self.tap(self.settings.binds[16]);
+                assert_eq!(self.night.optics.blink, [true, true]);
+            }
+            738 => return Some("hazards"),
+            739 => {
+                self.tap(self.settings.binds[16]);
+                self.tap(self.settings.binds[17]);
+                self.tap(self.settings.binds[13]);
+                assert_eq!(self.night.optics.blink, [false, false]);
+                assert!(!self.night.heating);
+            }
+            756 => {
+                assert!(self.night.optics.high < 0.01);
+                return Some("night-dipped");
+            }
+            757 => {
+                self.rig.mode = 0;
+                self.menu.show_stats = true;
+                self.tap(self.settings.binds[16]);
+                self.tap(self.settings.binds[8]);
+                self.tap(F1);
+                assert!(!self.settings.hud.visible);
+            }
+            768 => return Some("hud-hidden"),
+            769 => {
+                self.tap(F1);
+                assert!(self.settings.hud.visible);
+                self.menu.show_stats = false;
+            }
+            778 => return Some("hud-restored"),
+            779 => {
+                self.tap(Escape);
+                self.tap(ArrowDown);
+                self.tap(Enter);
+                self.menu.select_tab(HUD_TAB);
+                self.tap(ArrowDown);
+                self.tap(Enter);
+                assert!(!self.settings.hud.speed);
+            }
+            798 => return Some("hud-options"),
+            799 => {
+                self.tap(Escape);
+                self.tap(Escape);
+                assert_eq!(self.menu.page, Page::Drive);
+                self.tap(F1);
+                self.tap(F1);
+                assert!(!self.settings.hud.speed);
+            }
+            811 => return Some("hud-no-speed"),
+            812 => {
+                self.leave_drive(Page::Garage);
+                self.settings.hour = 23;
+                self.settings.weather = 4;
+                self.weather = self.settings.sky();
+                self.tap(Tab);
+                assert!(self.menu.workshop);
+            }
+            833 => return Some("garage-tuning"),
+            834 => {
+                self.tap(ArrowRight);
+                self.tap(ArrowRight);
+                assert_eq!(self.settings.rims, 2);
+            }
+            845 => return Some("tune-rims"),
+            846 => {
+                self.tap(ArrowDown);
+                self.tap(ArrowLeft);
+                assert_eq!(self.settings.tint, 3);
+            }
+            866 => return Some("tune-tint"),
+            867 => {
+                let [x, y, _, h] = self.menu.row(2);
+                self.mouse = [x + 50., y + 0.5 * h];
+                self.click();
+                assert_eq!(self.settings.suspension, 2);
+            }
+            887 => return Some("tune-suspension"),
+            888 => {
+                self.tap(ArrowDown);
+                self.tap(ArrowLeft);
+                assert_eq!(self.settings.tires, 2);
+            }
+            908 => return Some("tune-tires"),
+            909 => {
+                self.tap(ArrowDown);
+                self.tap(ArrowRight);
+                self.tap(ArrowRight);
+                assert_eq!(self.settings.trim, 2);
+            }
+            929 => return Some("tune-trim"),
+            930 => {
+                self.tap(ArrowDown);
+                self.tap(Enter);
+                assert_eq!(self.menu.page, Page::Garage);
+                assert!(!self.menu.workshop);
+                assert_eq!(self.settings.hour, 23);
+                assert_eq!(self.weather.hour, 23.);
+                self.tap(ArrowDown);
+                self.tap(ArrowDown);
+                self.tap(Enter);
+                assert_eq!(self.menu.page, Page::Drive);
+            }
+            948 => {
+                assert_eq!(self.sim.car().setup, self.settings.customization());
+                return Some("tuned-drive");
+            }
+            949.. => self.quit = true,
             _ => {}
         }
         None

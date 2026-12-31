@@ -39,14 +39,24 @@ impl Surface {
 impl Wheel {
     pub(crate) fn grip_factor(&self, surface: Surface, speed: f32) -> f32 {
         let fast = (speed.abs() / 48.).min(1.);
-        match surface {
+        let compound = match (self.compound, surface) {
+            (1, Surface::Packed | Surface::Snow) => 1.24,
+            (1, Surface::Ice) => 1.29,
+            (2, Surface::Packed | Surface::Snow) => 1.17,
+            (2, Surface::Ice) => 1.67,
+            (1, Surface::Asphalt) => 0.955,
+            (2, Surface::Asphalt | Surface::Wet) => 0.91,
+            _ => 1.,
+        };
+        let surface_factor = match surface {
             Surface::Snow | Surface::Packed => {
                 1. - (self.powder * 2.15).min(0.24) * (0.5 + 0.5 * fast)
             }
             Surface::Ice => 1. - 0.085 * fast,
             Surface::Wet => 1. - 0.075 * self.film * ((speed.abs() - 34.) / 28.).clamp(0., 1.),
             Surface::Asphalt => 1.,
-        }
+        };
+        surface_factor * compound * (1. - self.alignment * 0.31) * (1. - self.damage.flat * 0.56)
     }
 
     pub(crate) fn resolve(&mut self, c: Contact, dt: f32) -> Reaction {
@@ -138,7 +148,10 @@ impl Wheel {
             0.
         };
         Reaction {
-            traction: fx - load * (rolling + plough) * (vx * 3.).tanh(),
+            traction: fx
+                - load
+                    * (rolling + plough + self.alignment * 0.052 + self.damage.flat * 0.105)
+                    * (vx * 3.).tanh(),
             lateral: fy,
             recovered_watts: regen * average.abs() * 0.79,
             shaft_watts: (drive * average).max(0.),

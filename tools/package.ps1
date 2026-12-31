@@ -1,4 +1,5 @@
 # Build a local Windows x64 bundle from an explicit allowlist of game data.
+param([ValidatePattern('^WinterRoads(-[a-zA-Z0-9]+)*$')][string]$Name = 'WinterRoads')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
@@ -7,10 +8,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
     $metadata = cargo metadata --format-version 1 --offline --locked --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed' }
-    $folder = Join-Path $root 'dist/WinterRoads'
+    $folder = Join-Path $root "dist/$Name"
     $files = @('README.md', 'CREDITS.md', 'DEVELOPMENT_STATUS.md', 'assets/models/tesla_m3_model.glb', 'assets/vehicles/model3.json', 'assets/textures/spruce.png')
     $files += @('bough','aggregate','powder','bark','leather') | ForEach-Object { "assets/textures/$_.png" }
-    $files += @('ENGINE','SPRINT','HANDLING','IMPACTS','LIGHTING','CABIN') | ForEach-Object { "docs/$_.md" }
+    $files += @('ENGINE','SPRINT','HANDLING','IMPACTS','LIGHTING','CABIN','NIGHTFALL','WHITEOUT') | ForEach-Object { "docs/$_.md" }
     foreach ($path in $files) {
         $dest = Join-Path $folder $path
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
@@ -39,10 +40,10 @@ try {
         }
     }
     [IO.File]::WriteAllText((Join-Path $folder 'THIRD_PARTY.txt'), $licenses.ToString())
-    $zip = [IO.Compression.ZipFile]::Open((Join-Path $root ('dist/WinterRoads-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')), 'Create')
+    $zip = [IO.Compression.ZipFile]::Open((Join-Path $root ("dist/$Name-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.zip')), 'Create')
     try {
         foreach ($path in ($files + @('winter-roads.exe','THIRD_PARTY.txt'))) {
-            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $folder $path), "WinterRoads/$path")
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $folder $path), "$Name/$path")
         }
     } finally { $zip.Dispose() }
     Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Filter '*.zip' | Sort-Object LastWriteTime -Descending | Select-Object -First 1 FullName, Length

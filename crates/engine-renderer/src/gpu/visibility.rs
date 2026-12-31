@@ -102,7 +102,7 @@ impl Spruces {
         tiles: impl Iterator<Item = &'a Tile> + Clone,
         frame: &crate::Frame<'_>,
         matrices: [&[f32; 16]; 3],
-        aspect: f32,
+        lens: &super::Frustum,
         shadows: bool,
     ) {
         self.instances.clear();
@@ -110,8 +110,6 @@ impl Spruces {
             self.ranges = Default::default();
             return;
         }
-        let eye = frame.camera.eye;
-        let dir = (frame.camera.aim - eye).normalize();
         let car = frame.car.pos;
         let wind = frame.weather.wind;
         for (i, m) in matrices.into_iter().enumerate() {
@@ -124,7 +122,7 @@ impl Spruces {
                         || match i {
                             0 => offset >= 52.,
                             1 => offset >= 124.,
-                            _ => !tile.visible(eye, dir, aspect, frame.camera.fov),
+                            _ => !tile.visible(lens),
                         }
                     {
                         continue;

@@ -142,35 +142,12 @@ impl Menu {
         let (x, y) = (self.left(), self.top());
         let lang = s.language;
         let trim = &d.trims[self.trim];
-        c.text([x - 2., y + 105.], TITLE, -1.5, true, WHITE, &d.name);
-        c.text(
-            [x, y + 168.],
-            BODY,
-            0.,
-            false,
-            DIM,
-            &format!(
-                "{}     {:.0} {}",
-                lang.pick("Electric sport sedan", "Электроседан"),
-                trim.power_kw,
-                lang.pick("kW", "кВт")
-            ),
-        );
-        let (route_en, route_ru) = s.career.route_section().name();
-        c.text(
-            [x, y + 195.],
-            SMALL,
-            0.,
-            true,
-            FOCUS,
-            &format!(
-                "{}    {} cr    {} {}",
-                lang.pick(route_en, route_ru),
-                s.career.credits,
-                s.career.deliveries,
-                lang.pick("deliveries", "рейса")
-            ),
-        );
+        c.text([x - 2., y + 92.], TITLE, -1.5, true, WHITE, &d.name);
+        self.garage_tabs(c, lang);
+        if self.workshop {
+            self.parts(c, s);
+            return;
+        }
         for (i, (label, value)) in [("Paint", PAINT[s.paint].0), ("Drivetrain", &trim.name)]
             .into_iter()
             .enumerate()
@@ -219,7 +196,7 @@ impl Menu {
                 [r, g, b, 1.],
             );
         }
-        c.text([x, y + 438.], 19., 0., true, DIM, "Nordpass");
+
         self.action(c, 2, Icon::Road, lang.tr("Free drive"), None);
         let best = s.sprint_bests.get(&trim.name);
         self.action(
@@ -315,6 +292,10 @@ impl Menu {
                 hint(c, x + 156., y, "Enter", lang.tr("Select"));
             }
             Page::Garage | Page::Paused => {
+                if self.page == Page::Garage {
+                    let end = hint(c, next, y, "Tab", lang.tr("Cycle"));
+                    hint(c, end, y, "A D", lang.tr("Change"));
+                }
                 let u = c.width - 486.;
                 panel(c, [u - 18., y - 10., 476., 48.], RADIUS, DARK);
                 let label = if self.page == Page::Garage {
@@ -352,8 +333,8 @@ impl Menu {
                         lang.pick("Used keys swap actions.", "Клавиши поменяются.")
                     } else {
                         lang.pick(
-                            "Used keys swap actions. F3, F12 reserved.",
-                            "Клавиши поменяются. F3 и F12 заняты.",
+                            "Used keys swap. F1, F3, F12 reserved.",
+                            "Клавиши меняются. F1, F3, F12 заняты.",
                         )
                     },
                 );

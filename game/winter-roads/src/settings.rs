@@ -6,7 +6,7 @@ use std::path::Path;
 use winit::keyboard::KeyCode;
 pub const RES: [(u32, u32); 4] = [(1280, 720), (1600, 900), (1920, 1080), (2560, 1440)];
 pub const CAPS: [u32; 5] = [0, 30, 60, 90, 120];
-pub const KEYS: [&str; 13] = [
+pub const KEYS: [&str; 19] = [
     "Accelerate",
     "Brake / reverse",
     "Steer left",
@@ -20,9 +20,18 @@ pub const KEYS: [&str; 13] = [
     "Look right",
     "Windshield wipers",
     "Pedals (hold in cockpit)",
+    "Beam mode",
+    "Left indicator",
+    "Right indicator",
+    "Hazard lights",
+    "Defroster",
+    "Cabin light",
 ];
-pub const TABS: [&str; 5] = ["Graphics", "Audio", "Controls", "Gameplay", "Weather"];
-pub const ROWS: [&[&str]; 5] = [
+pub const HUD_TAB: usize = 5;
+pub const TABS: [&str; 6] = [
+    "Graphics", "Audio", "Controls", "Gameplay", "Weather", "HUD",
+];
+pub const ROWS: [&[&str]; TABS.len()] = [
     &[
         "Window size",
         "Fullscreen",
@@ -54,6 +63,16 @@ pub const ROWS: [&[&str]; 5] = [
         "Adaptive headlights",
     ],
     &["Weather", "Precipitation", "Time of day", "Dynamic weather"],
+    &[
+        "Driving HUD (F1)",
+        "Speed and power",
+        "Map and road hazards",
+        "Lights and signals",
+        "Lane assist indicator",
+        "Driving notices",
+        "Impact report",
+        "Sprint timing",
+    ],
 ];
 pub const PAINT: [(&str, [f32; 3]); 10] = [
     ("Crimson red", [0.54, 0.008, 0.016]),
@@ -67,6 +86,94 @@ pub const PAINT: [(&str, [f32; 3]); 10] = [
     ("Solar orange", [0.94, 0.145, 0.012]),
     ("Alpine plum", [0.193, 0.019, 0.146]),
 ];
+
+/// Per-layer preferences remain untouched when F1 hides the entire overlay.
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(default)]
+pub struct Hud {
+    pub visible: bool,
+    pub speed: bool,
+    pub switches: bool,
+    pub lane: bool,
+    pub notices: bool,
+    pub damage: bool,
+    pub timing: bool,
+}
+
+impl Default for Hud {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            speed: true,
+            switches: true,
+            lane: true,
+            notices: true,
+            damage: true,
+            timing: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Rims,
+    Tint,
+    Suspension,
+    Tires,
+    Trim,
+}
+
+impl Part {
+    pub const ALL: [Self; 5] = [
+        Self::Rims,
+        Self::Tint,
+        Self::Suspension,
+        Self::Tires,
+        Self::Trim,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rims => "Rims",
+            Self::Tint => "Window tint",
+            Self::Suspension => "Suspension",
+            Self::Tires => "Tires",
+            Self::Trim => "Upholstery",
+        }
+    }
+
+    pub fn options(self) -> &'static [&'static str] {
+        match self {
+            Self::Rims => &["Factory", "Graphite", "Bronze alloy", "Polished silver"],
+            Self::Tint => &["Factory", "Light tint", "Medium tint", "Dark tint"],
+            Self::Suspension => &["Standard", "Sport  -25 mm", "Winter  +30 mm"],
+            Self::Tires => &["Factory", "Winter friction", "Studded winter"],
+            Self::Trim => &["Factory", "Ivory leather", "Cognac leather", "Alcantara"],
+        }
+    }
+
+    pub fn index(self, s: &Settings) -> usize {
+        let value = match self {
+            Self::Rims => s.rims,
+            Self::Tint => s.tint,
+            Self::Suspension => s.suspension,
+            Self::Tires => s.tires,
+            Self::Trim => s.trim,
+        };
+        (value as usize) % self.options().len()
+    }
+
+    pub fn change(self, s: &mut Settings, step: i32) {
+        let next = cycle(self.index(s), self.options().len(), step) as u8;
+        match self {
+            Self::Rims => s.rims = next,
+            Self::Tint => s.tint = next,
+            Self::Suspension => s.suspension = next,
+            Self::Tires => s.tires = next,
+            Self::Trim => s.trim = next,
+        }
+    }
+}
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -106,6 +213,13 @@ pub struct Settings {
     pub controller: u8,
     pub sprint_bests: BTreeMap<String, crate::sprint::Splits>,
     pub paint: usize,
+    pub drivetrain: usize,
+    pub rims: u8,
+    pub tint: u8,
+    pub suspension: u8,
+    pub tires: u8,
+    pub trim: u8,
+    pub hud: Hud,
     pub weather: usize,
     pub snow: u8,
     pub hour: u8,
@@ -131,6 +245,7 @@ impl Default for Settings {
             volume: [65, 85, 70, 50],
             binds: [
                 KeyW, KeyS, KeyA, KeyD, Space, KeyL, KeyC, KeyR, KeyF, KeyQ, KeyE, KeyB, KeyV,
+                KeyH, KeyZ, KeyX, KeyG, KeyT, KeyJ,
             ],
             abs: true,
             tc: true,
@@ -146,6 +261,13 @@ impl Default for Settings {
             controller: 0,
             sprint_bests: BTreeMap::new(),
             paint: 0,
+            drivetrain: 0,
+            rims: 0,
+            tint: 0,
+            suspension: 0,
+            tires: 0,
+            trim: 0,
+            hud: Hud::default(),
             weather: 2,
             snow: 10,
             hour: 15,
@@ -201,7 +323,11 @@ fn read_bindings<'de, D: serde::Deserializer<'de>>(
     let saved = Vec::<KeyCode>::deserialize(input)?;
     let mut keys = Settings::default().binds;
     for (i, key) in saved.into_iter().take(keys.len()).enumerate() {
-        if matches!(key, KeyCode::Escape | KeyCode::F3 | KeyCode::F12) || keys[..i].contains(&key) {
+        if matches!(
+            key,
+            KeyCode::Escape | KeyCode::F1 | KeyCode::F3 | KeyCode::F12
+        ) || keys[..i].contains(&key)
+        {
             continue;
         }
         if let Some(other) = keys.iter().position(|k| *k == key) {
@@ -259,6 +385,9 @@ impl Settings {
         if s.paint >= PAINT.len() {
             s.paint = 0;
         }
+        for part in Part::ALL {
+            part.change(&mut s, 0);
+        }
         s.hour %= 24;
         s.snow = s.snow.min(10);
         s.effects %= 3;
@@ -270,6 +399,16 @@ impl Settings {
         s.volume.iter_mut().for_each(|v| *v = (*v).min(100));
         s
     }
+    pub fn customization(&self) -> engine_renderer::Customization {
+        engine_renderer::Customization {
+            rims: self.rims,
+            tint: self.tint,
+            suspension: self.suspension,
+            tires: self.tires,
+            trim: self.trim,
+        }
+    }
+
     pub fn controls(&self, keys: &HashSet<KeyCode>, trim: usize, turns: &TurnKeys) -> Controls {
         let down = |i: usize| keys.contains(&self.binds[i]) as u8 as f32;
         Controls {
@@ -359,6 +498,14 @@ impl Settings {
             (4, 1) => self.snow = cycle(self.snow as usize, 11, d) as u8,
             (4, 2) => self.hour = cycle(self.hour as usize, 24, d) as u8,
             (4, 3) => self.dynamic ^= true,
+            (HUD_TAB, 0) => self.hud.visible ^= true,
+            (HUD_TAB, 1) => self.hud.speed ^= true,
+            (HUD_TAB, 2) => self.route ^= true,
+            (HUD_TAB, 3) => self.hud.switches ^= true,
+            (HUD_TAB, 4) => self.hud.lane ^= true,
+            (HUD_TAB, 5) => self.hud.notices ^= true,
+            (HUD_TAB, 6) => self.hud.damage ^= true,
+            (HUD_TAB, 7) => self.hud.timing ^= true,
             _ => (),
         }
     }
@@ -462,6 +609,14 @@ impl Settings {
             (4, 1) => return format!("{} %", self.snow * 10),
             (4, 2) => return format!("{:02}:00", self.hour),
             (4, 3) => flag(self.dynamic),
+            (HUD_TAB, 0) => flag(self.hud.visible),
+            (HUD_TAB, 1) => flag(self.hud.speed),
+            (HUD_TAB, 2) => flag(self.route),
+            (HUD_TAB, 3) => flag(self.hud.switches),
+            (HUD_TAB, 4) => flag(self.hud.lane),
+            (HUD_TAB, 5) => flag(self.hud.notices),
+            (HUD_TAB, 6) => flag(self.hud.damage),
+            (HUD_TAB, 7) => flag(self.hud.timing),
             _ => unreachable!(),
         };
         label.into()
@@ -471,6 +626,53 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hud_master_preserves_individual_layers_and_legacy_profiles() {
+        let mut s: Settings = serde_json::from_str(
+            r#"{"route":false,"binds":["F1","KeyS","KeyA","KeyD","Space","KeyJ"]}"#,
+        )
+        .unwrap();
+        assert!(s.hud.visible && s.hud.switches && !s.route);
+        assert!(!s.binds.contains(&KeyCode::F1));
+        assert_eq!(s.binds[5], KeyCode::KeyJ);
+        assert_eq!(s.binds[18], KeyCode::KeyL);
+        s.edit(HUD_TAB, 6, 1);
+        s.edit(HUD_TAB, 3, 1);
+        let layers = s.hud;
+        s.edit(HUD_TAB, 0, 1);
+        assert!(!s.hud.visible);
+        let mut saved: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(saved.hud, s.hud);
+        saved.edit(HUD_TAB, 0, 1);
+        assert_eq!(saved.hud, layers);
+        assert!(!saved.hud.damage && !saved.hud.switches && !saved.route);
+    }
+
+    #[test]
+    fn garage_options_wrap_and_survive_reload_with_drivetrain() {
+        let mut s = Settings {
+            drivetrain: 1,
+            ..Default::default()
+        };
+        for part in Part::ALL {
+            assert_eq!(part.index(&s), 0);
+            part.change(&mut s, -1);
+            assert_eq!(part.index(&s), part.options().len() - 1);
+            part.change(&mut s, 1);
+            assert_eq!(part.index(&s), 0);
+            part.change(&mut s, 1);
+            for text in std::iter::once(part.label()).chain(part.options().iter().copied()) {
+                assert_ne!(crate::i18n::Language::Ru.tr(text), text);
+            }
+        }
+        let saved: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(saved.drivetrain, 1);
+        assert_eq!(saved.customization(), s.customization());
+        for part in Part::ALL {
+            assert_eq!(part.index(&saved), 1);
+        }
+    }
+
     #[test]
     fn quick_tap_and_overlapping_keys_follow_the_latest_press() {
         let mut s = Settings::default();
@@ -570,6 +772,20 @@ mod tests {
         let s: Settings = serde_json::from_str(json).unwrap();
         assert_eq!(s.binds[5], KeyCode::KeyV);
         assert_eq!(s.binds[12], KeyCode::KeyL);
+        assert_eq!(&s.binds[13..], &Settings::default().binds[13..]);
+    }
+    #[test]
+    fn night_switches_preserve_old_custom_keys() {
+        use KeyCode::*;
+        let s:Settings=serde_json::from_str(r#"{"binds":["KeyH","KeyS","KeyA","KeyD","Space","KeyT","KeyC","KeyR","KeyF","KeyQ","KeyE","KeyB","KeyV"]}"#).unwrap();
+        assert_eq!(
+            [s.binds[0], s.binds[5], s.binds[13], s.binds[17]],
+            [KeyH, KeyT, KeyW, KeyL]
+        );
+        assert_eq!(
+            s.binds.into_iter().collect::<HashSet<_>>().len(),
+            KEYS.len()
+        );
     }
     #[test]
     fn wipers_do_not_steal_an_existing_binding() {

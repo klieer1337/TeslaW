@@ -71,6 +71,10 @@ pub struct Definition {
     #[serde(default)]
     pub audio: AudioProfile,
 }
+/// Maximum upward hub travel relative to the stock hub position.
+/// The bump stop is fixed to the chassis, independent of spring height.
+pub const BUMP_STOP: f32 = 0.041;
+
 impl Definition {
     pub fn read(path: &std::path::Path) -> anyhow::Result<Self> {
         let def: Self = serde_json::from_slice(&std::fs::read(path)?)?;
@@ -142,6 +146,9 @@ pub struct Wheel {
     pub surface: Option<Surface>,
     /// Depth of loose snow under the contact patch (metres).
     pub powder: f32,
+    pub compound: u8,
+    pub alignment: f32,
+    pub damage: crate::WheelDamage,
     /// Liquid water film, normalised from damp (0) to heavy rain (1).
     pub film: f32,
     pub compression_speed: f32,
@@ -149,7 +156,9 @@ pub struct Wheel {
     pub traction_limit: f32,
     pub omega: f32,
     pub angle: f32,
+    /// Travel of the rigid hub and compliant travel past the bump stop.
     pub compression: f32,
+    pub bump: f32,
     pub normal: f32,
     pub steer: f32,
     pub slip: f32,
@@ -184,6 +193,9 @@ pub struct Car {
     pub damage: f32,
     pub impact: f32,
     pub dents: BodyDamage,
+    pub setup: crate::Customization,
+    pub winter: crate::Winter,
+    pub loose: [Option<crate::LoosePanel>; 2],
     pub hit: Impact,
     pub scrape: f32,
     pub scrape_point: Vec3,
@@ -293,24 +305,49 @@ impl Car {
         let mut cornering_load = 0.;
         let mut tire_load = 0.;
         let mut dominant_load = 0.;
+        let (stiffness, damping) = self.setup.springs();
+        let lift = self.setup.lift();
+        self.winter.advance(w, speed, dt);
+        for part in self.loose.iter_mut().flatten() {
+            part.advance(dt, w);
+        }
+        let mut bank_load = 0.;
+        let bank_scale = road::bank_scale(w.cover);
         self.surface = None;
         for i in 0..4 {
-            let hub = def.hub(i);
-            let arm = self.body() * (hub - Vec3::Y * def.radius);
+            self.wheels[i].leak(dt);
+            let hub = self.bent_hub(def, i);
+            let radius = self.wheels[i].loaded_radius(def.radius);
+            let arm = self.body() * (hub - Vec3::Y * radius);
             let contact = self.pos + arm;
             let surface = Surface::at(contact, w);
+            let damage = self.corner_damage(i);
             let wh = &mut self.wheels[i];
-            let dy = road::height(-contact.z, road::offset(contact)) - contact.y;
-            let comp = dy.clamp(-def.travel, def.travel);
-            let rate = (comp - wh.compression) / dt;
+            wh.alignment = damage;
+            let x = road::offset(contact);
+            let depth = road::bank(-contact.z, x) * bank_scale;
+            let dy = road::height(-contact.z, x) + 0.16 * depth - contact.y;
+            // The shortened spring can sag only into the remaining stroke.
+            // Retain full droop on the unloaded side and load the stop on
+            // the compressed side, including on the -25 mm sport springs.
+            let rest = lift - damage * (0.023 + lift * 0.55);
+            // The compliant part of the travel is still felt by the
+            // spring/damper. Clipping its rate would unload the inside
+            // tyre in rapid high-speed direction changes.
+            let comp = (dy + rest).clamp(-def.travel, def.travel) - rest;
+            let rate = (comp - (wh.compression + wh.bump)) / dt;
             wh.compression_speed +=
                 (rate.clamp(-4., 4.) - wh.compression_speed) * (1. - (-dt * 46.).exp());
-            let damp = def.damper * rate;
-            wh.compression = comp;
-            wh.normal = if dy < -def.travel {
+            let damp = def.damper * damping * (1. - 0.64 * damage) * rate;
+            wh.compression = comp.min(BUMP_STOP);
+            wh.bump = comp - wh.compression;
+            wh.normal = if dy + rest < -def.travel {
                 0.
             } else {
-                (m * 9.81 * 0.25 + comp * def.spring + damp + (dy - comp).max(0.) * 150000.)
+                (m * 9.81 * 0.25
+                    + (comp + rest) * def.spring * stiffness * (1. - 0.31 * damage)
+                    + damp
+                    + (dy - comp).max(0.) * 150000.)
                     .clamp(0., m * 9.81 * 0.95)
             };
             wh.surface = (wh.normal > 0.).then_some(surface);
@@ -321,7 +358,17 @@ impl Car {
                 0.
             };
             wh.powder = if wh.normal > 0. {
-                road::powder(contact, w, surface)
+                let loose = road::powder(contact, w, surface) + depth;
+                if loose > 0.006 {
+                    let rut = self
+                        .winter
+                        .compact(contact, i, wh.normal / 4439., speed, dt);
+                    let powder = loose * (1. - 0.48 * rut);
+                    bank_load += wh.normal * (powder - 0.085 - lift).max(0.);
+                    powder
+                } else {
+                    loose
+                }
             } else {
                 0.
             };
@@ -330,7 +377,9 @@ impl Car {
             pitch_t -= hub.z * wh.normal;
             // Both axles share a turning centre. Rear steer is zero outside Arcade.
             let rack = if i < 2 { front } else { rear };
-            wh.steer = (rack / (1. - hub.x * (front - rear) / def.wheelbase)).atan();
+            let lock = 1. - 0.46 * wh.damage.bend;
+            wh.steer = (rack / (1. - hub.x * (front - rear) / def.wheelbase)).atan() * lock
+                - hub.x.signum() * (damage * 0.074 + wh.damage.bend * 0.062);
             let (sn, cs) = wh.steer.sin_cos();
             let forward = fwd * cs + right * sn;
             let side = right * cs - fwd * sn;
@@ -366,7 +415,7 @@ impl Car {
                 Contact {
                     longitudinal: vx,
                     lateral: vy,
-                    radius: def.radius,
+                    radius,
                     motor,
                     brake,
                     regeneration,
@@ -425,6 +474,14 @@ impl Car {
         force -= planar * (0.62 * def.cda * planar.length());
         let s = -self.pos.z;
         force.z += m * 9.81 * (road::elevation(s + 0.5) - road::elevation(s - 0.5));
+        // Beyond the sill, compacting a bow wave can consume all the available
+        // thrust. Do not let a static resistance reverse the car by itself.
+        self.winter.buried = (bank_load / (m * 9.81 * 0.135)).clamp(0., 1.);
+        if bank_load > 0. {
+            let after = planar + Vec3::new(force.x, 0., force.z) * (dt / m);
+            let resistance = (bank_load * 2.15).min(after.length() * m / dt);
+            force -= after.normalize_or_zero() * resistance;
+        }
         self.vel += force * (dt / m);
         if demand == 0. && planar.length() < 0.12 {
             self.vel.x = 0.;
@@ -497,6 +554,55 @@ mod handling {
             assert!(axle[0].traction_limit > axle[1].traction_limit * 1.35);
         }
         assert!(c.wheels[2].normal + c.wheels[3].normal > c.wheels[0].normal + c.wheels[1].normal);
+    }
+
+    #[test]
+    fn deep_snow_arrests_the_car_but_the_ploughed_lanes_stay_open() {
+        let (def, mut car, mut input) = setup(0);
+        let storm = Weather::new(4, 12., 1.);
+        input.steer = 0.;
+        let mut shoulder = car.clone();
+        shoulder.pos = road::point(30., 9.54);
+        for _ in 0..240 {
+            shoulder.step(&def, input, &storm, STEP);
+            car.step(&def, input, &storm, STEP);
+        }
+        assert!(
+            car.winter.buried < 0.02 && car.speed() > 1.,
+            "open lane {}",
+            car.speed()
+        );
+        assert!(
+            shoulder.winter.buried > 0.5 && shoulder.speed().abs() < 0.4,
+            "bank {}, speed {}",
+            shoulder.winter.buried,
+            shoulder.speed()
+        );
+    }
+
+    #[test]
+    fn tyre_choice_changes_grip_on_ice_and_bare_asphalt() {
+        let (def, _, mut input) = setup(0);
+        input.steer = 0.;
+        let weather = Weather::new(0, 12., 1.);
+        let at = |s| {
+            [0, 1, 2].map(|tires| {
+                let mut car = Car::spawn(s);
+                car.equip(crate::Customization {
+                    tires,
+                    ..Default::default()
+                });
+                car.settle(&def);
+                for _ in 0..16 {
+                    car.step(&def, input, &weather, STEP);
+                }
+                car.wheels.iter().map(|w| w.traction_limit).sum::<f32>()
+            })
+        };
+        let [stock, friction, studs] = at(710.);
+        assert!(studs > friction && friction > stock);
+        let [stock, friction, studs] = at(45.);
+        assert!(stock > friction && friction > studs);
     }
 
     #[test]

@@ -11,9 +11,10 @@ mod trails;
 use profile::GpuTime;
 pub mod ui;
 use anyhow::{Context, Result};
+pub use engine_core::Customization;
 use engine_scene::Assets;
 use frame::Globals;
-pub use frame::{Frame, View};
+pub use frame::{Frame, Optics, View};
 use gpu::*;
 use pipeline::*;
 use std::{path::Path, sync::Arc};
@@ -273,6 +274,8 @@ impl Renderer {
             ],
         );
         let ink = buffer(&d, 1024 * 1024, BufferUsages::VERTEX);
+        engine_scene::segment_bumpers(&mut assets.body);
+        engine_scene::segment_bumpers(&mut assets.far);
         let far = Geometry::new(&d, &assets.far);
         let ids = buffer(&d, 24, BufferUsages::VERTEX);
         q.write_buffer(&ids, 0, bytemuck::cast_slice(&[0u32, 1, 2, 3, 4, 5]));
@@ -470,11 +473,13 @@ impl Renderer {
         // target is allocated until the driver actually sees a wet windshield.
         let eye = f.car.body().conjugate() * (f.camera.eye - f.car.pos);
         let to_glass = f.car.body() * glam::Vec3::new(0., 1.16, -0.73) + f.car.pos - f.camera.eye;
+        let wet_glass =
+            f.car.winter.glass_snow > 0.003 || (f.weather.temp > 0. && f.weather.precip > 0.01);
         let film = f.effects > 0
-            && f.weather.precip > 0.01
+            && wet_glass
             && (in_cabin
                 || (eye.length_squared() < 145.
-                    && (eye.z < 0.7 || eye.y > 3.1)
+                    && eye.y - 0.56 * eye.z > 1.33
                     && to_glass.dot(f.camera.aim - f.camera.eye) > 0.));
         if film {
             self.targets.wet.get_or_insert_with(|| {
@@ -538,13 +543,18 @@ impl Renderer {
             })
         }
         let dir = (f.camera.aim - f.camera.eye).normalize();
-        let visible = |t: &&Tile| t.visible(f.camera.eye, dir, aspect, f.camera.fov);
+        let lens = Frustum::new(&globals.relative_vp, f.car.pos);
+        let visible = |t: &&Tile| t.visible(&lens);
         let cars = |pass: &mut DrawPass, model: &Geometry, range: f32, opaque: bool| {
-            pass.set_vertex_buffer(1, self.ids.slice(..));
-            model.draw(pass, 0..1);
+            // From the cabin, every particle and every other car is
+            // outside our glass. Composite the player's panes last.
+            if opaque || !in_cabin {
+                pass.set_vertex_buffer(1, self.ids.slice(..));
+                model.draw(pass, 0..1);
+            }
             for (i, c) in f.drivers.iter().enumerate() {
                 let delta = c.pos() - f.camera.eye;
-                if delta.length_squared() < range * range && delta.dot(dir) > -3. {
+                if delta.length_squared() < range * range && lens.car(c.pos()) {
                     pass.set_vertex_buffer(1, self.ids.slice(4 * (i as u64 + 1)..));
                     let lod = if opaque && delta.length_squared() > TRAFFIC_LOD * TRAFFIC_LOD {
                         &self.far
@@ -566,7 +576,7 @@ impl Renderer {
             self.tiles.values(),
             f,
             [&globals.near, &globals.far, &globals.vp],
-            aspect,
+            &lens,
             sun_shadows,
         );
         if sun_shadows {
@@ -621,7 +631,6 @@ impl Renderer {
             );
             pass.set_bind_group(0, &self.scene, &[]);
             let (w, h) = self.shadows.lamp_size;
-            let forward = f.car.rot() * glam::Vec3::NEG_Z;
             for lens in 0..2 {
                 if globals.lamp_state[lens] <= 0. {
                     continue;
@@ -631,12 +640,18 @@ impl Renderer {
                 pass.set_vertex_buffer(1, self.ids.slice(..));
                 // Render just the roadway, rails, signs and traffic. No
                 // self-shadow from the player's bumper or cockpit.
-                for t in self.tiles.values().filter(|t| (t.center - s).abs() < 150.) {
+                let beam = Frustum::new(&globals.lamps[lens], f.car.pos);
+                let reach = if f.optics.high > 0.001 { 176. } else { 126. };
+                for t in self
+                    .tiles
+                    .values()
+                    .filter(|t| (t.center - s).abs() < reach + 24. && t.visible(&beam))
+                {
                     t.land.draw(&mut pass, 0..1);
                 }
                 for (i, c) in f.drivers.iter().enumerate() {
                     let delta = c.pos() - f.car.pos;
-                    if delta.dot(forward) > -1. && delta.length_squared() < 126. * 126. {
+                    if delta.length_squared() < reach * reach && beam.car(c.pos()) {
                         pass.set_vertex_buffer(1, self.ids.slice(4 * (i as u64 + 1)..));
                         self.far.draw(&mut pass, 0..1);
                     }
@@ -644,7 +659,7 @@ impl Renderer {
             }
         }
         if let Some(m) = mirrors {
-            m.render(self, &mut encoder, f);
+            m.render(self, &mut encoder, f, &globals);
         }
         self.probe
             .render(self, &mut encoder, f, &globals, face_mask);
@@ -710,6 +725,11 @@ impl Renderer {
                 0..6,
                 0..(f.weather.precip * (4500. + 7500. * f.effects as f32)) as u32,
             );
+            if in_cabin {
+                pass.set_pipeline(&p.glass);
+                pass.set_vertex_buffer(1, self.ids.slice(..));
+                self.glass.draw(&mut pass, 0..1);
+            }
         }
         if film && let Some((image, background)) = &self.targets.wet {
             encoder.copy_texture_to_texture(

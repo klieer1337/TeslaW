@@ -8,6 +8,66 @@ pub const ASPHALT_EDGE: f32 = 7.8;
 pub const RAIL: f32 = 10.8;
 pub const RAIL_FACE: f32 = RAIL - 0.15;
 
+// Shared by the streamed terrain, tyre decals and loose-body contacts.
+pub const EDGES: [f32; 35] = [
+    -90.,
+    -60.,
+    -42.,
+    -30.,
+    -20.,
+    -16.,
+    -13.,
+    -11.8,
+    -11.2,
+    -RAIL,
+    -10.1,
+    -9.6,
+    -9.,
+    -8.4,
+    -ASPHALT_EDGE,
+    -5.58,
+    -3.72,
+    0.,
+    3.72,
+    5.58,
+    ASPHALT_EDGE,
+    8.4,
+    9.,
+    9.6,
+    10.1,
+    RAIL,
+    11.2,
+    11.8,
+    13.,
+    16.,
+    20.,
+    30.,
+    42.,
+    60.,
+    90.,
+];
+
+/// Sample the two actual terrain triangles in a half-metre road strip.
+pub fn snow_height(p: Vec3, cover: f32) -> f32 {
+    let factor = bank_scale(cover);
+    let at = |s, x| height(s, x) + bank(s, x) * factor;
+    let s = (-p.z * 2.).floor() * 0.5;
+    let v = (-p.z - s) * 2.;
+    let x = p.x - (center(s) * (1. - v) + center(s + 0.5) * v);
+    let col = EDGES
+        .partition_point(|edge| *edge < x)
+        .clamp(1, EDGES.len() - 1);
+    let (a, b) = (EDGES[col - 1], EDGES[col]);
+    let u = ((x - a) / (b - a)).clamp(0., 1.);
+    let h0 = at(s, a);
+    let h1 = at(s + 0.5, b);
+    if u > v {
+        (1. - u) * h0 + (u - v) * at(s, b) + v * h1
+    } else {
+        (1. - v) * h0 + (v - u) * at(s + 0.5, a) + u * h1
+    }
+}
+
 pub fn nearest_lane(x: f32) -> f32 {
     let lane = if x.abs() < LANE_WIDTH { INNER } else { OUTER };
     lane.copysign(x)
@@ -46,6 +106,22 @@ pub fn point(s: f32, x: f32) -> Vec3 {
 pub fn offset(p: Vec3) -> f32 {
     p.x - center(-p.z)
 }
+/// Wind deposits drifts on the shoulders. The mesh stores this envelope
+/// at full cover, scaled by the same weather factor used at each contact.
+pub fn bank(s: f32, x: f32) -> f32 {
+    let d = x.abs();
+    if d <= ASPHALT_EDGE || d >= 11.8 {
+        return 0.;
+    }
+    let t = ((d - ASPHALT_EDGE) / 2.3).clamp(0., 1.);
+    let wave = (s * 0.153 + 2.7 * x.signum()).sin() * 0.066 + (s * 0.43).cos() * 0.032;
+    t * t * (3. - 2. * t) * (0.31 + wave) * (11.8 - d).min(1.)
+}
+
+pub fn bank_scale(cover: f32) -> f32 {
+    ((cover - 0.18) / 0.70).clamp(0., 1.)
+}
+
 /// Accumulation on a tyre rather than the car centre. The lee side of
 /// the shoulder and the bands between the two polished ruts hold snow.
 pub fn powder(p: Vec3, w: &Weather, surface: Surface) -> f32 {

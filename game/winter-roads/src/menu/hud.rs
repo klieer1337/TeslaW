@@ -69,7 +69,107 @@ impl Menu {
             .unwrap_or([EDGE, 270.])
     }
 
+    fn switches(&self, c: &mut Canvas, lang: Language, n: &crate::night::Night) {
+        use crate::night::{Beam, Signal};
+        let high = n.optics.high > 0.5;
+        let signal = n.signal != Signal::Off;
+        let show = n.feedback > 0.;
+        if !(high || signal || n.heating || show) {
+            return;
+        }
+        let width =
+            24. + if show {
+                150.
+            } else if high {
+                36.
+            } else {
+                0.
+            } + if signal { 68. } else { 0. }
+                + if n.heating { 36. } else { 0. };
+        let left = (c.width - width) * 0.5;
+        let bottom = c.height - EDGE - 38.;
+        let Some([x, y]) = self.free_slot([width, 38.], &[[left, bottom], [left, bottom - 48.]])
+        else {
+            return;
+        };
+        panel(c, [x, y, width, 38.], RADIUS, DARK);
+        let mut u = x + 28.;
+        let cy = y + 19.;
+        if signal {
+            for (i, d) in [-1., 1.].into_iter().enumerate() {
+                let active =
+                    n.signal == Signal::Hazard || n.signal == [Signal::Left, Signal::Right][i];
+                let color = if n.optics.blink[i] {
+                    MINT
+                } else if active {
+                    alpha(MINT, 0.35)
+                } else {
+                    LINE
+                };
+                path(c, u, cy, &[[-9. * d, 0.], [9. * d, 0.]], 2.6, color);
+                path(c, u, cy, &[[d, -7.], [9. * d, 0.], [d, 7.]], 2.6, color);
+                u += 34.;
+            }
+        }
+        if n.heating {
+            path(
+                c,
+                u,
+                cy,
+                &[
+                    [-12., -6.],
+                    [-6., -8.],
+                    [6., -8.],
+                    [12., -6.],
+                    [8., 8.],
+                    [-8., 8.],
+                    [-12., -6.],
+                ],
+                1.6,
+                AMBER,
+            );
+            for k in [-4., 0., 4.] {
+                path(
+                    c,
+                    u + k,
+                    cy,
+                    &[[-0.6, 5.], [0.6, 2.], [-0.6, -1.], [0.6, -4.]],
+                    1.6,
+                    AMBER,
+                );
+            }
+            u += 36.;
+        }
+        if high || show {
+            icon(
+                c,
+                Icon::Light,
+                u,
+                cy,
+                if !n.lit {
+                    DIM
+                } else if high {
+                    FOCUS
+                } else {
+                    MINT
+                },
+            );
+        }
+        if show {
+            let label = match n.mode {
+                Beam::Off => lang.pick("Off", "Выкл."),
+                Beam::High => lang.pick("High beam", "Дальний"),
+                Beam::Low => lang.pick("Low beam", "Ближний"),
+                Beam::Auto => lang.pick("Auto", "Авто"),
+            };
+            c.text([u + 22., cy - 12.], 19., 0., true, WHITE, label);
+        }
+    }
+
     pub(super) fn hud(&self, c: &mut Canvas, s: &Settings, d: &Definition, dash: &Dashboard<'_>) {
+        if s.hud.switches {
+            self.switches(c, s.language, dash.night);
+        }
         let car = dash.car;
         let y = c.height - EDGE - 122.;
         let on_screen = self
@@ -81,7 +181,8 @@ impl Menu {
         } else {
             c.height * 0.5 - 61.
         };
-        if !on_screen && self.clear([x, y, 264., 122.]) {
+        let show_speed = s.hud.speed && !on_screen && self.clear([x, y, 264., 122.]);
+        if show_speed {
             panel(c, [x, y, 264., 122.], 8., DARK);
             let speed = car.speed().abs() * if s.imperial { 2.23694 } else { 3.6 };
             let text = format!("{speed:.0}");
@@ -145,11 +246,24 @@ impl Menu {
                 DIM,
                 &temperature(dash.weather.temp, s.imperial),
             );
-            if dash.lights {
-                icon(c, Icon::Light, x + 233., y + 101., MINT);
+            if s.hud.switches && dash.night.lit {
+                icon(
+                    c,
+                    Icon::Light,
+                    x + 233.,
+                    y + 101.,
+                    if dash.night.optics.high > 0.5 {
+                        FOCUS
+                    } else {
+                        MINT
+                    },
+                );
             }
         }
-        if s.assist && self.clear([x, y - 41., 145., 34.]) {
+        // Collapse the space left by a hidden speedometer.
+        let y = if show_speed { y } else { c.height - EDGE + 7. };
+        let show_lane = s.hud.lane && s.assist && self.clear([x, y - 41., 145., 34.]);
+        if show_lane {
             panel(c, [x, y - 41., 145., 34.], RADIUS, DARK);
             icon(c, Icon::Road, x + 21., y - 24., MINT);
             c.text(
@@ -161,31 +275,9 @@ impl Menu {
                 s.language.tr("Lane assist"),
             );
         }
-        if dash.visibility < 0.96 {
-            let width = 218.;
-            if let Some([u, v]) = self.free_slot(
-                [width, 36.],
-                &[[x, y - 83.], [c.width - EDGE - width, y - 83.], [x, 184.]],
-            ) {
-                panel(c, [u, v, width, 36.], RADIUS, DARK);
-                icon(c, Icon::Wiper, u + 20., v + 18., FOCUS);
-                c.text(
-                    [u + 42., v + 8.],
-                    18.,
-                    0.,
-                    true,
-                    WHITE,
-                    &format!(
-                        "{}  {:.0}%",
-                        s.language.pick("Visibility", "Видимость"),
-                        dash.visibility * 100.
-                    ),
-                );
-            }
-        }
-        if car.hit.serial != 0 && car.hit.age < 3.2 {
+        if s.hud.damage && car.hit.serial != 0 && car.hit.age < 3.2 {
             let fade = motion::notice(car.hit.age, 3.2 - car.hit.age, 0.4);
-            let mut top = y - if s.assist { 119. } else { 78. };
+            let mut top = y - if show_lane { 119. } else { 78. };
             if !self.clear([x, top, 244., 68.]) {
                 top = 250.;
             }
@@ -199,7 +291,9 @@ impl Menu {
         if s.route {
             route::draw(self, c, car, dash.traffic, dash.weather, dash.sprint, s);
         }
-        if let Some(run) = dash.sprint {
+        if s.hud.timing
+            && let Some(run) = dash.sprint
+        {
             timing::draw(self, c, s, run, -car.pos.z, dash.camera);
         }
     }
@@ -230,11 +324,15 @@ impl Menu {
             NOTICE_TIME - n.age,
             motion::FADE,
         );
-        let width = if matches!(n.icon, Icon::Snow) {
-            268.
+        let name = lang.tr(n.name);
+        let value = lang.tr(n.value);
+        let value_x = (60. + c.measure(BODY, false, name)).max(132.);
+        let min_width = if matches!(n.icon, Icon::Snow) {
+            268_f32
         } else {
             204.
         };
+        let width = min_width.max(value_x + c.measure(BODY, true, value) + 16.);
         let center = (c.width - width) * 0.5;
         let Some([x, y]) = self.free_slot(
             [width, 42.],
@@ -249,21 +347,14 @@ impl Menu {
         };
         panel(c, [x, y, width, 42.], RADIUS, alpha(DARK, fade));
         icon(c, n.icon, x + 24., y + 21., alpha(FOCUS, fade));
-        let end = c.text(
-            [x + 48., y + 10.],
-            BODY,
-            0.,
-            false,
-            alpha(DIM, fade),
-            lang.tr(n.name),
-        );
+        c.text([x + 48., y + 10.], BODY, 0., false, alpha(DIM, fade), name);
         c.text(
-            [(end + 12.).max(x + 132.), y + 10.],
+            [x + value_x, y + 10.],
             BODY,
             0.,
             true,
             alpha(WHITE, fade),
-            lang.tr(n.value),
+            value,
         );
     }
 

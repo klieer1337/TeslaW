@@ -50,6 +50,8 @@ pub(super) fn check(gfx: &mut Renderer, def: &Definition, dir: &Path) -> Result<
             time: tick as f32 / 60.,
             weather,
             color: [0.54, 0.58, 0.62],
+            customization: Default::default(),
+            optics: Default::default(),
             lights: true,
             shadows: 2,
             reflections: true,

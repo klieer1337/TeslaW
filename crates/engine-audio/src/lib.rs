@@ -153,6 +153,14 @@ impl<B: kira::backend::Backend> Audio<B> {
                 .volume(db(vol[0] as f32 * vol[3] as f32 * 0.00004)),
         );
     }
+    pub fn relay(&mut self, vol: [u8; 4], on: bool, inside: bool) {
+        let level = vol[0] as f32 * vol[1] as f32 * if inside { 0.000024 } else { 0.000007 };
+        let _ = self.manager.play(
+            self.click
+                .playback_rate(if on { 0.69 } else { 0.49 })
+                .volume(db(level)),
+        );
+    }
     pub fn wipers(
         &mut self,
         wipers: engine_core::Wipers,
