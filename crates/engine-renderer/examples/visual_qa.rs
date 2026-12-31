@@ -79,6 +79,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
         .with_visible(false);
     let window = Arc::new(el.create_window(attr)?);
     let mut gfx = Renderer::new(window, assets)?;
+    gfx.enable_external_cyrillic()?;
     #[cfg(feature = "visual-tools")]
     let mut forest = {
         gfx.set_unclipped_spruces(reference);
@@ -211,6 +212,14 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
         ("snow_no_sun_shadows", 2, 15., 0.),
         ("screen_day", 0, 14.25, 235.),
         ("screen_night", 0, 23.75, 235.),
+        ("screen_wide", 0, 14.25, 235.),
+        ("screen_trip", 0, 23.75, 235.),
+        ("screen_touch", 0, 14.25, 235.),
+        ("screen_blind", 0, 23.75, 235.),
+        ("screen_wipers", 0, 14.25, 235.),
+        ("screen_cockpit", 0, 14.25, 235.),
+        ("screen_cockpit_night", 0, 23.75, 235.),
+        ("screen_solo", 0, 14.25, 235.),
         ("screen_ice", 0, 15., 563.),
         ("screen_reverse", 0, 14.25, 235.),
         ("screen_reverse_empty", 0, 14.25, 235.),
@@ -447,6 +456,8 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                 car.vel = car.rot() * Vec3::NEG_Z * if reverse { -2.5 } else { 34.5 };
                 car.battery_kw = if name == "screen_night" { -37. } else { 89. };
                 car.distance = 12586.;
+                car.consumed_wh = 2980.;
+                car.recovered_wh = 465.;
                 (
                     Vec3::new(-0.02, 1.04, -0.09),
                     Vec3::new(0., 0.848, -0.62),
@@ -562,7 +573,13 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             traffic[4].s = station + 19.;
             traffic[4].brake = true;
         }
-        if name.starts_with("screen_") {
+        if name.starts_with("screen_") && !name.starts_with("screen_reverse") {
+            traffic[0].s = station + 12.;
+            traffic[1].s = station + 35.;
+            traffic[3].s = station + 24.;
+            traffic[3].brake = true;
+            traffic[4].s = station + 4.;
+        } else if name.starts_with("screen_reverse") {
             traffic[0].s = station + 142.;
             traffic[4].s = station + 65.;
         }
@@ -571,6 +588,26 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             traffic[4].s = station - 14.;
         }
         gfx.imperial = name.starts_with("screen_reverse");
+        gfx.console.page = match name {
+            "screen_wide" => engine_renderer::ConsolePage::Expanded,
+            "screen_trip" => engine_renderer::ConsolePage::Trip,
+            _ => engine_renderer::ConsolePage::Map,
+        };
+        if name == "screen_blind" {
+            traffic[4].s = station - 2.;
+        }
+        if name == "screen_touch" {
+            camera = View::console(&car, 16. / 9.);
+        }
+        gfx.console.assist = name.starts_with("screen_") && !name.starts_with("screen_reverse");
+        gfx.console.russian = name.starts_with("screen_") && name != "screen_turned";
+        if name.starts_with("screen_cockpit") {
+            camera = View {
+                eye: car.pos + car.rot() * Vec3::from(def.eye),
+                aim: car.pos + car.rot() * Vec3::new(-0.26, 0.64, -9.),
+                fov: 75.,
+            };
+        }
         if name.starts_with("rain_") || matches!(name, "night_dry" | "twilight" | "sunrise") {
             traffic[0].s = 28.;
             traffic[4].s = 16.;
@@ -670,11 +707,17 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                 );
             }
         }
+        if name == "screen_wipers" {
+            wipers.select(engine_core::WiperMode::Fast);
+        }
         let mut frame = Frame {
             wipers,
             camera,
             car: &car,
-            drivers: if name.starts_with("precision_") || name.starts_with("tablet_") {
+            drivers: if name == "screen_solo"
+                || name.starts_with("precision_")
+                || name.starts_with("tablet_")
+            {
                 &[]
             } else {
                 &traffic
@@ -683,12 +726,20 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             time: if name == "gondola_moved" { 4.5 } else { 2.5 },
             weather,
             color: match name {
+                name if name.starts_with("screen_") => [0.54, 0.008, 0.016],
                 "glacier_face" => [0.54, 0.008, 0.016],
                 s if s.starts_with("glacier") => [0.038, 0.076, 0.125],
                 _ => [0.54, 0.58, 0.62],
             },
             customization: Default::default(),
-            optics: Default::default(),
+            optics: if name == "screen_blind" {
+                engine_renderer::Optics {
+                    blink: [false, true],
+                    ..Default::default()
+                }
+            } else {
+                Default::default()
+            },
             lights: (optics && name != "optics_off")
                 || (name.starts_with("squall_") && name != "squall_fog_off")
                 || name.starts_with("glare_")
@@ -711,7 +762,10 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                         name,
                         "beam_off" | "beam_brake" | "beam_park" | "beam_reverse"
                     ))
-                || matches!(name, "screen_night" | "screen_reverse")
+                || matches!(
+                    name,
+                    "screen_night" | "screen_reverse" | "screen_cockpit_night"
+                )
                 || (name.starts_with("rain_") && name != "rain_dark")
                 || matches!(
                     name,
@@ -830,7 +884,13 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             "precision_rim_far" => Some(("precision_rim", 975, 78, 265, 300, 0..200)),
             "precision_cabin_far" => Some(("precision_cabin", 85, 460, 205, 170, 0..140)),
             "precision_body_far" => Some(("precision_body", 208, 464, 61, 64, 0..160)),
-            "tablet_far" => Some(("tablet_close", 60, 95, 390, 533, 0..120)),
+            // The projected road and the car heading legitimately change with station.
+            // Compare fixed controls only. Both captures must still contain a speed glyph.
+            "tablet_far" => Some(("tablet_close", 46, 90, 530, 118, 0..120)),
+            "screen_solo" => Some(("screen_day", 155, 210, 355, 190, 2500..38000)),
+            "screen_wipers" => Some(("screen_day", 626, 460, 570, 90, 7500..48000)),
+            "screen_trip" => Some(("screen_night", 640, 150, 510, 345, 5000..174000)),
+            "screen_blind" => Some(("screen_night", 146, 274, 416, 271, 5100..105000)),
             "glass_driver_empty" => Some(("glass_driver", 511, 312, 130, 96, 4000..12481)),
             "glass_passenger_empty" => Some(("glass_passenger", 626, 321, 94, 77, 2500..7239)),
             "glass_center_empty" => Some(("glass_center", 604, 361, 72, 57, 1200..4105)),
@@ -896,11 +956,32 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                 ensure!(pixels < 3200, "parked arms too conspicuous: {pixels}");
             }
             if name == "tablet_far" {
-                let count = (95..628)
-                    .flat_map(|y| (60..450).map(move |x| (x, y)))
-                    .filter(|&(x, y)| rgb.get_pixel(x, y)[1] > 196)
+                let count = (136..208)
+                    .flat_map(|y| (58..122).map(move |x| (x, y)))
+                    .filter(|&(x, y)| rgb.get_pixel(x, y)[1] < 100)
                     .count();
-                ensure!(count > 10000, "missing dashboard text");
+                ensure!(
+                    (900..3000).contains(&count),
+                    "missing dashboard digit: {count}"
+                );
+            }
+        }
+        if name == "screen_touch" {
+            use engine_renderer::ConsoleAction::*;
+            for (p, action) in [
+                ([425., 589.], Lights),
+                ([518., 589.], Defrost),
+                ([612., 589.], Wipers),
+                ([703., 589.], Assist),
+                ([794., 589.], Map),
+                ([886., 589.], Dome),
+                ([305., 365.], Expand),
+            ] {
+                ensure!(
+                    gfx.console_action(&car, p) == Some(action),
+                    "missed {action:?} at {p:?}, hit {:?}",
+                    gfx.console_action(&car, p)
+                );
             }
         }
         if name.starts_with("sky_") && (name.ends_with("_far") || name.ends_with("_step")) {
@@ -1075,7 +1156,8 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             }
         }
         if samples > 0
-            && (name.starts_with("snow")
+            && (name == "screen_day"
+                || name.starts_with("snow")
                 || matches!(
                     name,
                     "night"
@@ -1098,7 +1180,13 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             gfx.reset_profile();
             let mut timings = Vec::with_capacity(samples);
             for _ in 0..samples {
-                frame.time += 1. / 60.;
+                // Alternate refresh and reuse at 60 Hz. Do not phase-lock the display to the
+                // eight-frame GPU query interval.
+                frame.time += if name == "screen_day" {
+                    1. / 59.
+                } else {
+                    1. / 60.
+                };
                 let t = Instant::now();
                 gfx.draw(&frame, None)?;
                 timings.push(t.elapsed().as_secs_f64() * 1000.);
@@ -1107,6 +1195,23 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                 writeln!(log, "{name},{i},{t:.6}")?;
             }
             let extra = gfx.profile_extra();
+            if name == "screen_day" {
+                let mut times: Vec<_> = gfx
+                    .profile_display()
+                    .iter()
+                    .copied()
+                    .filter(|v| *v > 0.)
+                    .collect();
+                times.sort_by(f32::total_cmp);
+                if !times.is_empty() {
+                    println!(
+                        "Display GPU | {} active samples | median {:.4} ms, p95 {:.4} ms",
+                        times.len(),
+                        times[times.len() / 2],
+                        times[(times.len() * 95).div_ceil(100) - 1]
+                    );
+                }
+            }
             ensure!(
                 extra.len() == gfx.profile().len() && gfx.profile_lamps().len() == extra.len(),
                 "mismatched GPU samples"
@@ -1120,7 +1225,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
                 if weather.day() == 0. || frame.shadows == 0 || weather.clouds >= 0.94 {
                     ensure!(near == 0. && far == 0., "{name}: stale shadow timing");
                 }
-                if !matches!(name, "mirrors" | "night_mirrors") {
+                if !matches!(name, "mirrors" | "night_mirrors" | "screen_day") {
                     ensure!(rear == 0., "{name}: stale rear timing");
                 }
                 writeln!(

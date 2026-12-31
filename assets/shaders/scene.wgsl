@@ -321,8 +321,8 @@ fn backup_image(q:vec2f)->vec3f{
 // projected pixel footprint and bring the UI palette into scene radiance.
 fn dashboard(uv:vec2f)->vec3f{
     if g.instruments.w<0.5 {return vec3f(0.004,0.008,0.012);}
-    let rear_uv=(uv*vec2f(1440.,720.)-vec2f(520.,120.))/vec2f(920.,600.);
-    if g.instruments.w>1.5 && all(rear_uv>=vec2f(0.)) {return backup_image(rear_uv);}
+    let rear_uv=(uv*vec2f(1440.,720.)-vec2f(520.,84.))/vec2f(920.,541.);
+    if g.instruments.w>1.5 && all(rear_uv>=vec2f(0.)) && all(rear_uv<=vec2f(1.)) {return backup_image(rear_uv);}
     let a=dpdx(uv)*0.25;
     let b=dpdy(uv)*0.25;
     let rgb=0.25*(

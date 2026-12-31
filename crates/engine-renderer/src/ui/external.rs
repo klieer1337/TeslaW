@@ -1,4 +1,4 @@
-//! Optional game-only glyphs. The display keeps its original Canvas and GPU bind group.
+//! Extend both the external overlay and the cabin display with one shared atlas.
 use super::*;
 use crate::{Renderer, gpu::texture, pipeline::group};
 use wgpu::{BindingResource, TexelCopyBufferLayout, TextureFormat, TextureUsages};
@@ -21,7 +21,7 @@ impl Canvas {
         for (face, name) in ["segoeui.ttf", "segoeuib.ttf"].iter().enumerate() {
             let font = FontArc::try_from_vec(std::fs::read(path.join(name))?)?;
             let font = font.as_scaled(PxScale::from(88.));
-            for (index, ch) in ('А'..='я').chain("Ёё".chars()).enumerate() {
+            for (index, ch) in ('А'..='я').chain("Ёё·".chars()).enumerate() {
                 let cell = face * 100 + index;
                 let (x, y) = (cell % 20 * 102 + 2, 1024 + cell / 20 * 102 + 2);
                 let mut g = font.scaled_glyph(ch);
@@ -83,6 +83,7 @@ impl Renderer {
                 BindingResource::Sampler(&self.sampler),
             ],
         ));
+        self.display.set_font(&ui);
         self.ui = ui;
         Ok(())
     }

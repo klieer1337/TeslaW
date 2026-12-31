@@ -116,6 +116,11 @@ impl Geometry {
         pass.set_vertex_buffer(0, self.v.slice(..));
         pass.draw_indexed(0..self.count, 0, instances);
     }
+    pub(super) fn draw_miniatures(&self, pass: &mut RenderPass<'_>, count: u32) {
+        pass.set_index_buffer(self.i.slice(..), IndexFormat::Uint32);
+        pass.set_vertex_buffer(0, self.v.slice(..));
+        pass.draw_indexed(0..self.count, 0, 0..count);
+    }
     pub fn draw_range(&self, pass: &mut super::DrawPass, axis: Vec3, aspect: f32, fov: f32) {
         pass.set_index_buffer(self.i.slice(..), IndexFormat::Uint32);
         pass.set_vertex_buffer(0, self.v.slice(..));

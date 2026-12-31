@@ -87,6 +87,7 @@ pub fn group(device: &Device, layout: &BindGroupLayout, items: &[BindingResource
             .collect::<Vec<_>>(),
     })
 }
+const CLUSTER: &str = include_str!("../../../assets/shaders/cluster.wgsl");
 pub struct Pipelines {
     pub solid: RenderPipeline,
     pub glass: RenderPipeline,
@@ -107,6 +108,8 @@ pub struct Pipelines {
     pub post: RenderPipeline,
     pub bloom: [RenderPipeline; 2],
     pub hud: RenderPipeline,
+    pub tablet: RenderPipeline,
+    pub miniatures: RenderPipeline,
 }
 #[test]
 fn validate_embedded_wgsl() {
@@ -117,6 +120,7 @@ fn validate_embedded_wgsl() {
     for (name, source) in ["scene", "post", "ui"]
         .into_iter()
         .zip(Pipelines::sources())
+        .chain([("cluster", CLUSTER)])
     {
         let module = wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{name} shader\n{}", e.emit_to_string(source)));
@@ -170,6 +174,8 @@ impl Pipelines {
         let world = module("scene", sources[0]);
         let post = module("post", sources[1]);
         let ui = module("ui", sources[2]);
+        let cluster = module("cluster", CLUSTER);
+        let attributes = vertex_attr_array![5=>Float32x4,6=>Float32x4,7=>Float32x4,8=>Float32x4,9=>Float32x4,10=>Float32x4];
         let layout = |ls: &[&BindGroupLayout]| {
             d.create_pipeline_layout(&PipelineLayoutDescriptor {
                 label: None,
@@ -273,7 +279,9 @@ impl Pipelines {
                     depth_write_enabled: !blend && vs != "fullscreen",
                     // Camera passes use reversed Z. The light maps and
                     // their comparison sampler retain forward Z.
-                    depth_compare: if color.is_some() {
+                    depth_compare: if vs == "hud" {
+                        CompareFunction::Always
+                    } else if color.is_some() {
                         CompareFunction::GreaterEqual
                     } else {
                         CompareFunction::LessEqual
@@ -454,6 +462,33 @@ impl Pipelines {
                 Some(format),
                 false,
                 false,
+            ),
+            tablet: build(
+                &ui,
+                &overlay,
+                "hud",
+                Some("ink"),
+                &hud,
+                Some(format),
+                true,
+                true,
+            ),
+            miniatures: build(
+                &cluster,
+                &overlay,
+                "project_car",
+                Some("shade_car"),
+                &[
+                    mesh[0].clone(),
+                    VertexBufferLayout {
+                        array_stride: size_of::<super::display::Instance>() as u64,
+                        step_mode: VertexStepMode::Instance,
+                        attributes: &attributes,
+                    },
+                ],
+                Some(format),
+                false,
+                true,
             ),
             hud: build(
                 &ui,

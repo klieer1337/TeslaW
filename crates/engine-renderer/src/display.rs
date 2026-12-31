@@ -8,12 +8,51 @@ use glam::Vec2;
 use wgpu::*;
 
 mod navigation;
+mod panel;
+mod touch;
+mod traffic;
+pub use touch::ConsoleAction;
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConsolePage {
+    #[default]
+    Map,
+    Expanded,
+    Trip,
+}
+pub(crate) use traffic::Instance;
+
+/// Display-only preferences. The simulation owns the controls and driving data.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Console {
+    pub russian: bool,
+    pub page: ConsolePage,
+    pub assist: bool,
+}
+impl Console {
+    pub fn toggle_scene(&mut self) {
+        self.page = if self.page == ConsolePage::Expanded {
+            ConsolePage::Map
+        } else {
+            ConsolePage::Expanded
+        };
+    }
+    fn text<'a>(self, en: &'a str, ru: &'a str) -> &'a str {
+        if self.russian { ru } else { en }
+    }
+}
+const SPLIT: f32 = 684.;
+const REVERSE: f32 = 520.;
 
 pub(super) struct Display {
     pub view: TextureView,
     layer: Canvas,
+    depth: TextureView,
+    instances: Buffer,
+    scene: traffic::Traffic,
+    ground_end: u32,
     ink: Buffer,
     last: Option<Refresh>,
+    surface: Option<touch::Surface>,
 }
 
 // Refresh the vector layer at 30 Hz. The camera feed and steering
@@ -21,6 +60,7 @@ pub(super) struct Display {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Refresh {
     tick: u32,
+    console: Console,
     imperial: bool,
     backup: bool,
     lights: bool,
@@ -40,18 +80,39 @@ pub(super) fn reversing(f: &Frame<'_>) -> bool {
 }
 
 impl Display {
-    pub fn new(d: &Device, format: TextureFormat, ui: &Canvas) -> Self {
+    pub fn new(d: &Device, format: TextureFormat, ui: &Canvas, body: &engine_scene::Mesh) -> Self {
         Self {
             view: gpu::view(d, 1024, 512, format),
             layer: ui.layer(),
-            ink: gpu::buffer(d, (size_of::<Ink>() * 32768) as u64, BufferUsages::VERTEX),
+            depth: gpu::view(d, 1024, 512, super::DEPTH),
+            instances: gpu::buffer(d, (6 * size_of::<Instance>()) as u64, BufferUsages::VERTEX),
+            scene: traffic::Traffic::default(),
+            ground_end: 0,
+            ink: gpu::buffer(d, (size_of::<Ink>() * 40960) as u64, BufferUsages::VERTEX),
             last: None,
+            surface: touch::Surface::from_mesh(body),
         }
     }
 
-    pub fn prepare(&mut self, f: &Frame<'_>, imperial: bool, backup: bool, capture: bool) -> bool {
+    pub fn touch(&self, car: &engine_core::Car, aspect: f32, at: Vec2) -> Option<ConsoleAction> {
+        let p = self.surface.as_ref()?.pick(car, aspect, at)?;
+        touch::action(self.last?, p)
+    }
+    pub fn set_font(&mut self, ui: &Canvas) {
+        self.layer = ui.layer();
+        self.last = None;
+    }
+    pub fn prepare(
+        &mut self,
+        f: &Frame<'_>,
+        console: Console,
+        imperial: bool,
+        backup: bool,
+        capture: bool,
+    ) -> bool {
         let next = Refresh {
             tick: (f.time * 30.) as u32,
+            console,
             imperial,
             backup,
             lights: f.lights,
@@ -67,38 +128,58 @@ impl Display {
         self.last = Some(next);
         let c = &mut self.layer;
         c.begin(1024, 512);
-        let day = f.weather.day();
-        if backup {
-            c.rect([520., 0., 920., 720.], rgb(0x101b28));
-            c.text([565., 16.], 76., 0., true, rgb(0xf0f6ff), "Rear camera");
-            let amber = rgb(0xffba57);
-            for x in [1250., 1300., 1350.] {
-                line(c, Vec2::new(x, 41.), Vec2::new(x + 20., 67.), 9., amber);
-                line(c, Vec2::new(x + 20., 62.), Vec2::new(x, 88.), 9., amber);
-            }
+        let day = if f.weather.day() > 0.38 { 1. } else { 0. };
+        let width = if backup {
+            REVERSE
+        } else if console.page == ConsolePage::Expanded {
+            1440.
         } else {
-            navigation::paint(c, f, day, imperial);
-            if let Some(mode) = next.wipers {
-                wiper_card(c, mode, day);
-            }
+            SPLIT
+        };
+        self.scene.paint(c, f, day, width, console.assist);
+        self.ground_end = c.vertices.len() as u32;
+        if backup {
+            c.rect([width, 0., 1440. - width, traffic::FLOOR], rgb(0x171a20));
+            c.text(
+                [width + 36., 16.],
+                41.,
+                0.,
+                true,
+                rgb(0xfafafa),
+                console.text("Rear camera", "Камера заднего вида"),
+            );
+        } else if console.page == ConsolePage::Trip {
+            panel::trip(c, f, day, imperial, console);
+        } else if console.page == ConsolePage::Map {
+            navigation::paint(c, f, day, imperial, console);
         }
-        instruments(c, f, imperial, day);
+        panel::instruments(c, f, imperial, day, console, width);
+        if !backup && let Some(mode) = next.wipers {
+            panel::wipers(c, mode, day, console);
+        }
         true
     }
 
     pub fn render(
-        &mut self,
+        &self,
         encoder: &mut CommandEncoder,
         q: &Queue,
-        pipeline: &RenderPipeline,
+        pipes: &super::Pipelines,
         atlas: &BindGroup,
+        models: [&gpu::Geometry; 2],
+        timestamp_writes: Option<RenderPassTimestampWrites<'_>>,
     ) {
         let c = &self.layer;
         let bytes = bytemuck::cast_slice(&c.vertices);
         debug_assert!(bytes.len() as u64 <= self.ink.size());
         q.write_buffer(&self.ink, 0, bytes);
+        q.write_buffer(
+            &self.instances,
+            0,
+            bytemuck::cast_slice(&self.scene.instances),
+        );
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("Cabin instruments"),
+            label: Some("Cabin instruments and 3D traffic"),
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &self.view,
                 depth_slice: None,
@@ -108,12 +189,39 @@ impl Display {
                     store: StoreOp::Store,
                 },
             })],
+            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+                view: &self.depth,
+                depth_ops: Some(Operations {
+                    load: LoadOp::Clear(0.),
+                    store: StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes,
             ..Default::default()
         });
-        pass.set_pipeline(pipeline);
+        let pixels = |n: f32| (n * 512. / 720.).round() as u32;
+        let width = pixels(self.scene.width);
+        pass.set_pipeline(&pipes.tablet);
         pass.set_bind_group(0, atlas, &[]);
         pass.set_vertex_buffer(0, self.ink.slice(..));
-        pass.draw(0..c.vertices.len() as u32, 0..1);
+        pass.set_scissor_rect(0, 0, width, pixels(traffic::FLOOR));
+        pass.draw(0..self.ground_end, 0..1);
+        pass.set_pipeline(&pipes.miniatures);
+        pass.set_scissor_rect(
+            0,
+            pixels(traffic::TOP),
+            width,
+            pixels(traffic::FLOOR) - pixels(traffic::TOP),
+        );
+        pass.set_vertex_buffer(1, self.instances.slice(..));
+        for mesh in models {
+            mesh.draw_miniatures(&mut pass, self.scene.instances.len() as u32);
+        }
+        pass.set_pipeline(&pipes.tablet);
+        pass.set_vertex_buffer(0, self.ink.slice(..));
+        pass.set_scissor_rect(0, 0, 1024, 512);
+        pass.draw(self.ground_end..c.vertices.len() as u32, 0..1);
     }
 }
 
@@ -154,42 +262,6 @@ fn center(c: &mut Canvas, x: f32, y: f32, size: f32, bold: bool, color: Color, t
     c.text([x - w * 0.5, y], size, 0., bold, color, text);
 }
 
-fn wiper_card(c: &mut Canvas, mode: engine_core::WiperMode, day: f32) {
-    let bg = tint(0x1e2a38, 0xf6f8fb, day);
-    let fg = tint(0xfafcff, 0x151e2b, day);
-    let blue = rgb(0x1571df);
-    let mut pill = |x: f32, y: f32, w: f32, h: f32, color: Color| {
-        disk(c, Vec2::new(x + h * 0.5, y + h * 0.5), h * 0.5, color);
-        disk(c, Vec2::new(x + w - h * 0.5, y + h * 0.5), h * 0.5, color);
-        c.rect([x + h * 0.5, y, w - h, h], color);
-    };
-    pill(543., 563., 874., 133., bg);
-    use engine_core::WiperMode::*;
-    let slots = [
-        (Off, 632., 154.),
-        (Intermittent, 764., 102.),
-        (Frequent, 868., 102.),
-        (Slow, 980., 114.),
-        (Fast, 1108., 138.),
-        (Auto, 1295., 206.),
-    ];
-    for (item, x, width) in slots {
-        if item == mode {
-            pill(x - width * 0.5, 579., width, 101., blue);
-        }
-    }
-    for (item, x, _) in slots {
-        center(
-            c,
-            x,
-            595.,
-            62.,
-            true,
-            if item == mode { rgb(0xffffff) } else { fg },
-            item.label(),
-        );
-    }
-}
 fn clock(hour: f32) -> String {
     let minutes = (hour.rem_euclid(24.) * 60.).floor() as u32 % 1440;
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
@@ -201,129 +273,6 @@ fn speed(velocity: f32, imperial: bool) -> u32 {
 
 fn lamp_fault(f: &Frame<'_>) -> bool {
     f.lights && f.car.dents.ends[..2].iter().any(|d| *d >= 0.61)
-}
-
-fn instruments(c: &mut Canvas, f: &Frame<'_>, imperial: bool, day: f32) {
-    let car = f.car;
-    let v = car.speed();
-    let kw = car.battery_kw.round() as i32;
-    let fg = rgb(0xf6faff);
-    let dim = rgb(0x9caec2);
-    let mint = rgb(0x4fe9b2);
-    let bg = tint(0x0b111c, 0x1b2533, day);
-    c.gradient([0., 0., 520., 720.], bg, tint(0x131e2d, 0x263344, day));
-    c.text([40., 26.], 65., 0., true, fg, &clock(f.weather.hour));
-    let temp = if imperial {
-        format!("{:.0}°F", f.weather.temp * 1.8 + 32.)
-    } else {
-        format!("{:.0}°C", f.weather.temp)
-    };
-    center(c, 290., 29., 60., false, dim, &temp);
-    // Headlamp lens and three dipped rays.
-    let high = f.lights && f.optics.high > 0.5;
-    let lamp = if lamp_fault(f) {
-        rgb(0xffb74a)
-    } else if high {
-        rgb(0x56adff)
-    } else if f.lights {
-        mint
-    } else {
-        rgb(0x516175)
-    };
-    disk(c, Vec2::new(445., 63.), 23., lamp);
-    c.rect([418., 38., 22., 51.], tint(0x121c2a, 0x243142, day));
-    for y in [45., 61., 77.] {
-        line(
-            c,
-            Vec2::new(429., y),
-            Vec2::new(398., y + if high { 0. } else { 7. }),
-            6.,
-            lamp,
-        );
-    }
-    let digits = speed(v, imperial).to_string();
-    let font = (435. / c.text_width(1., true, &digits)).min(320.);
-    center(c, 260., 246. - font * 0.52, font, true, fg, &digits);
-    let reverse = reversing(f);
-    disk(
-        c,
-        Vec2::new(179., 418.),
-        39.,
-        if reverse { rgb(0xffb74a) } else { mint },
-    );
-    center(
-        c,
-        179.,
-        381.,
-        72.,
-        true,
-        bg,
-        if reverse { "R" } else { "D" },
-    );
-    c.text(
-        [242., 377.],
-        75.,
-        0.,
-        false,
-        fg,
-        if imperial { "mph" } else { "km/h" },
-    );
-    // Physical telltales stay in the cabin even with the external HUD off.
-    for (i, active) in f.optics.blink.into_iter().enumerate() {
-        if active {
-            let sign = i as f32 * 2. - 1.;
-            let tip = Vec2::new(260. + sign * 226., 417.);
-            let tail = tip - Vec2::X * (sign * 62.);
-            line(c, tail, tip, 12., mint);
-            for y in [-27., 27.] {
-                line(c, tip, tip + Vec2::new(-sign * 29., y), 12., mint);
-            }
-        }
-    }
-    let pivot = 180.;
-    c.rect([44., 511., 432., 14.], rgb(0x425369));
-    let load = if kw < 0 {
-        (kw as f32 / 100.).max(-1.) * 136.
-    } else {
-        (kw as f32 / 360.).min(1.) * 296.
-    };
-    c.rect(
-        [pivot + load.min(0.), 511., load.abs(), 14.],
-        if kw < 0 { mint } else { fg },
-    );
-    c.rect([pivot - 2., 503., 4., 30.], fg);
-    c.text(
-        [42., 535.],
-        48.,
-        0.,
-        true,
-        if kw < 0 { mint } else { dim },
-        if kw < 0 { "REGEN" } else { "POWER" },
-    );
-    let watts = format!("{kw} kW");
-    c.text(
-        [476. - c.text_width(50., true, &watts), 532.],
-        50.,
-        0.,
-        true,
-        fg,
-        &watts,
-    );
-    c.rect([42., 604., 434., 2.], rgb(0x364457));
-    let trip = if imperial {
-        format!("{:.1} mi", car.distance / 1609.344)
-    } else {
-        format!("{:.1} km", car.distance * 0.001)
-    };
-    c.text([42., 630.], 52., 0., true, dim, "TRIP");
-    c.text(
-        [476. - c.text_width(56., false, &trip), 626.],
-        56.,
-        0.,
-        false,
-        fg,
-        &trip,
-    );
 }
 
 #[cfg(test)]

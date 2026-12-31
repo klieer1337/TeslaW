@@ -1,6 +1,6 @@
 //! A road strip map with extra width across the four lanes. Lateral distance
 //! is compressed near the edge to keep the route in view on long bends.
-use super::{center, disk, line, rgb, tint};
+use super::{Console, SPLIT, center, disk, line, panel, rgb, tint};
 use crate::{
     Frame,
     ui::{Canvas, Color},
@@ -8,8 +8,8 @@ use crate::{
 use engine_core::road::{self, Surface};
 use glam::Vec2;
 
-const PIN: Vec2 = Vec2::new(980., 505.);
-const ALONG: f32 = 1.48;
+const PIN: Vec2 = Vec2::new(1062., 409.);
+const ALONG: f32 = 1.31;
 
 struct Map {
     station: f32,
@@ -18,9 +18,9 @@ struct Map {
 }
 impl Map {
     fn at(&self, s: f32, x: f32) -> Vec2 {
-        let side = 5.1 * (x - self.x) * self.dir;
+        let side = 4.15 * (x - self.x) * self.dir;
         PIN + Vec2::new(
-            338. * (side / 338.).tanh(),
+            262. * (side / 262.).tanh(),
             (self.station - s) * ALONG * self.dir,
         )
     }
@@ -30,39 +30,86 @@ impl Map {
     }
 }
 
-// Stylised contour lines, kept separate from the geographical road projection.
-fn contours(c: &mut Canvas, day: f32) {
-    let fine = tint(0x24414b, 0xb9d3c7, day);
-    let bold = tint(0x2a4b53, 0xa7c8b7, day);
-    for (x, y) in [(548., 465.), (1460., 245.)] {
-        for j in 1..=16 {
-            let r = 27. * j as f32;
-            let point = |i: usize| {
-                let a = i as f32 * std::f32::consts::PI / 24.;
-                let radius = r
-                    * (1.
-                        + 0.17 * (a * 3. + x * 0.011 + r * 0.003).sin()
-                        + 0.065 * (a * 5. + y * 0.007).cos());
-                Vec2::new(x + a.cos() * radius, y + a.sin() * radius * 0.82)
-            };
-            let mut last = point(0);
-            for i in 1..=48 {
-                let p = point(i);
-                if last.x.max(p.x) > 518. && last.x.min(p.x) < 1442. {
-                    line(
-                        c,
-                        last,
-                        p,
-                        if j % 4 == 0 { 3. } else { 1.7 },
-                        if j % 4 == 0 { bold } else { fine },
+// Stylised valley edges follow the same world station as the centreline.
+fn valley(c: &mut Canvas, map: &Map, day: f32) {
+    let cliff = tint(0x24352f, 0xbcd9c2, day);
+    let wood = tint(0x243f37, 0xa9d2b1, day);
+    let fine = tint(0x385449, 0x91bd9f, day);
+    for side in [-1., 1.] {
+        let sample = |i: i32| {
+            let y = i as f32 * 7.;
+            let s = map.station + (PIN.y - y) * map.dir / ALONG;
+            let u = side * map.dir;
+            let bend = road::center(s);
+            let edge = map.at(s, bend + u * 28.);
+            let jitter = 41. * (s * 0.027 + u).sin()
+                + 15. * (s * 0.059 + 5. * u).cos()
+                + 3. * (s * 0.095).sin();
+            let x = (edge.x + side * (45. + jitter)).clamp(SPLIT + 6., 1434.);
+            Vec2::new(x, y)
+        };
+        let mut last = sample(0);
+        let edge = if side > 0. { 1440. } else { SPLIT };
+        for i in 1..=90 {
+            let b = sample(i);
+            c.strip(
+                [last.into(), [edge, last.y]],
+                [b.into(), [edge, b.y]],
+                cliff,
+            );
+            let mut prev = last;
+            let mut next = b;
+            for k in 1..=7 {
+                let delta = |at: Vec2| {
+                    Vec2::new(
+                        (at.x
+                            + side
+                                * (39.
+                                    + 11.
+                                        * ((map.station + (PIN.y - at.y) * map.dir / ALONG)
+                                            * 0.024
+                                            + side * map.dir
+                                            + k as f32)
+                                            .sin()))
+                        .clamp(SPLIT + 1., 1439.),
+                        at.y,
+                    )
+                };
+                prev = delta(prev);
+                next = delta(next);
+                if (prev.x - edge).abs() < 2. && (next.x - edge).abs() < 2. {
+                    break;
+                }
+                if k == 1 {
+                    c.strip(
+                        [prev.into(), [edge, prev.y]],
+                        [next.into(), [edge, next.y]],
+                        wood,
                     );
                 }
-                last = p;
+                line(c, prev, next, 1.8, fine);
+            }
+            last = b;
+        }
+    }
+    // Real chalet tiles, identified by their roadside lamp.
+    let size = engine_scene::SIZE as f32;
+    let base = (map.station / size).floor() as i32;
+    let roof = tint(0x52575d, 0xc0c1ba, day);
+    let wall = tint(0x34383e, 0xe9e9e3, day);
+    for id in base - 8..=8 + base {
+        let s = id as f32 * size + 23.;
+        for side in [-1., 1.] {
+            if engine_scene::roadside_bulb(s, side).is_some() {
+                let p = map.at(s, road::center(s) + side * 24.);
+                if (5. ..625.).contains(&p.y) {
+                    c.rect([p.x - 16., p.y - 9., 32., 18.], wall);
+                    c.rect([p.x - 14., p.y - 7., 28., 14.], roof);
+                }
             }
         }
     }
 }
-
 fn ribbon(c: &mut Canvas, a: Vec2, b: Vec2, w: f32, col: Color) {
     let side = Vec2::X * w * 0.5;
     c.strip(
@@ -72,144 +119,143 @@ fn ribbon(c: &mut Canvas, a: Vec2, b: Vec2, w: f32, col: Color) {
     );
 }
 
-fn pointer(c: &mut Canvas, angle: f32) {
-    let point = |x, y| (PIN + Vec2::from_angle(angle).rotate(Vec2::new(x, y))).to_array();
-    disk(c, PIN, 58., rgb(0x1265c2));
-    disk(c, PIN, 51., rgb(0x2488fc));
-    let tip = point(0., -37.);
-    let base = point(0., 12.);
-    c.strip([tip; 2], [point(-29., 29.), base], rgb(0xffffff));
-    c.strip([tip; 2], [base, point(29., 29.)], rgb(0xe0ebff));
-}
-
-pub(super) fn paint(c: &mut Canvas, f: &Frame<'_>, day: f32, imperial: bool) {
+pub(super) fn paint(c: &mut Canvas, f: &Frame<'_>, day: f32, imperial: bool, console: Console) {
     let car = f.car;
     let map = Map {
         station: -car.pos.z,
         x: car.pos.x,
         dir: car.road_direction(),
     };
-    let ink = tint(0xe1f2f5, 0x143948, day);
-    let ocean = tint(0x17313e, 0xd7e9dd, day);
-    c.rect([520., 0., 920., 720.], ocean);
-    contours(c, day);
-    let edge = tint(0x0b1c2a, 0xfaffff, day);
-    let roadbed = tint(0x41586e, 0x94aabd, day);
-    let route = tint(0x54b1ff, 0x1677ec, day);
+    let ink = tint(0xf1f3f5, 0x22262b, day);
+    let paper = tint(0x25282c, 0xffffff, day);
+    let ground = tint(0x303638, 0xe9ede4, day);
+    c.rect([SPLIT, 0., 1440. - SPLIT, 625.], ground);
+    valley(c, &map, day);
+    let edge = tint(0x1b2025, 0xc2c5bd, day);
+    let roadbed = tint(0x51555a, 0xffffff, day);
+    let route = tint(0x3592ff, 0x237df7, day);
     let mut last = map.road(0.).0;
     let mut ice_ahead = None;
+    let lane = road::nearest_lane(road::offset(car.pos));
     for i in 1..=90 {
-        let (p, s) = map.road(i as f32 * 8.);
-        let ice = Surface::at(road::point(s, road::INNER), &f.weather) == Surface::Ice;
+        let (p, s) = map.road(i as f32 * 7.);
+        let ice = Surface::at(road::point(s, lane), &f.weather) == Surface::Ice;
         let ahead = (s - map.station) * map.dir;
         if ice && (0. ..=240.).contains(&ahead) {
             ice_ahead = Some(ahead);
         }
-        ribbon(c, last, p, 96., edge);
-        ribbon(c, last, p, 82., roadbed);
+        ribbon(c, last, p, 58., edge);
+        ribbon(c, last, p, 53., roadbed);
         ribbon(
             c,
             last,
             p,
-            if ice { 48. } else { 28. },
-            if ice { rgb(0xffa029) } else { route },
+            23.,
+            if ice {
+                rgb(0xff9825)
+            } else if ahead > 0. {
+                route
+            } else {
+                tint(0x777e85, 0xb0becb, day)
+            },
         );
         last = p;
-    }
-    for driver in f.drivers {
-        let p = map.at(driver.s, driver.pos().x);
-        if (110. ..=702.).contains(&p.y) && p.distance_squared(PIN) > 58. * 58. {
-            disk(c, p, 16., edge);
-            disk(c, p, 11., if driver.brake { rgb(0xff5843) } else { ink });
-        }
     }
     let heading = if map.dir > 0. {
         car.yaw
     } else {
         car.yaw - std::f32::consts::PI
     };
-    pointer(c, heading);
-    // Faded map margin behind the place name.
-    let transparent = [ocean[0], ocean[1], ocean[2], 0.];
-    c.rect([520., 0., 920., 92.], ocean);
+    panel::pointer(c, PIN.x, PIN.y, heading);
+    let mut transparent = paper;
+    transparent[3] = 0.;
     c.shaded_strip(
-        [[520., 92.], [1440., 92.]],
-        [[520., 168.], [1440., 168.]],
-        [ocean; 2],
+        [[SPLIT, 0.], [1440., 0.]],
+        [[SPLIT, 102.], [1440., 102.]],
+        [paper; 2],
         [transparent; 2],
     );
-    let mountain = [
-        Vec2::new(565., 87.),
-        Vec2::new(595., 43.),
-        Vec2::new(621., 87.),
-        Vec2::new(651., 87.),
-        Vec2::new(613., 28.),
-        Vec2::new(602., 49.),
-    ];
-    for pair in mountain.windows(2) {
-        line(c, pair[0], pair[1], 7., ink);
+    panel::status(c, f, imperial, ink);
+    let x = SPLIT + 29.;
+    let shadow = [0.02, 0.05, 0.09, 0.13];
+    panel::card(c, [x, 34., 354., 94.], 20., shadow);
+    panel::card(c, [x, 29., 354., 94.], 20., paper);
+    let a = Vec2::new(x + 45., 76.);
+    line(c, a + Vec2::Y * 21., a - Vec2::Y * 21., 6., route);
+    for side in [-1., 1.] {
+        line(
+            c,
+            a - Vec2::Y * 22.,
+            a + Vec2::new(side * 17., -3.),
+            6.,
+            route,
+        );
     }
-    line(c, mountain[0], mountain[2], 7., ink);
-    c.text([676., 15.], 80., 0., true, ink, "Nordpass");
-    // Compass turns with the map on a U-turn.
-    disk(c, Vec2::new(1350., 74.), 49., edge);
+    c.text([x + 88., 48.], 49., 0., true, ink, "Nordpass");
+    let compass = Vec2::new(1370., 121.);
+    disk(c, compass + Vec2::Y * 4., 39., shadow);
+    disk(c, compass, 39., paper);
     center(
         c,
-        1350.,
-        39.,
-        67.,
+        compass.x,
+        96.,
+        43.,
         true,
-        tint(0xcce8ff, 0x23405c, day),
+        ink,
         if map.dir > 0. { "N" } else { "S" },
     );
     let surface = car
         .surface
         .unwrap_or_else(|| Surface::at(car.pos, &f.weather));
-    if let Some(distance) = ice_ahead
+    let state = match surface {
+        Surface::Asphalt => console.text("Dry", "Сухо"),
+        Surface::Wet => console.text("Wet", "Мокро"),
+        Surface::Snow | Surface::Packed => console.text("Snow", "Снег"),
+        Surface::Ice => console.text("Ice", "Лёд"),
+    };
+    let label = if let Some(distance) = ice_ahead
         && surface != Surface::Ice
     {
-        let warn = rgb(0xffb335);
-        disk(c, Vec2::new(1028., 62.), 43., warn);
-        disk(c, Vec2::new(1216., 62.), 43., warn);
-        c.rect([1028., 19., 188., 86.], warn);
-        let (step, units) = if imperial { (3.048, "ft") } else { (5., "m") };
-        let amount = (distance / step).round().max(1.) as u32 * if imperial { 10 } else { 5 };
-        center(
-            c,
-            1122.,
-            31.,
-            56.,
-            true,
-            rgb(0x231e14),
-            &format!("Ice  {amount} {units}"),
-        );
-    }
-    let state = match surface {
-        Surface::Asphalt => "Dry",
-        Surface::Wet => "Wet",
-        Surface::Snow | Surface::Packed => "Snow",
-        Surface::Ice => "Ice",
-    };
-    let accent = if surface == Surface::Ice {
-        rgb(0xffa029)
-    } else {
-        ink
-    };
-    let label = Vec2::new(598., 644.);
-    disk(c, label, 43., edge);
-    disk(c, label + Vec2::new(145., 0.), 43., edge);
-    c.rect([label.x, label.y - 43., 145., 86.], edge);
-    disk(
-        c,
-        label,
-        12.,
-        if surface == Surface::Ice {
-            accent
+        let (step, units) = if imperial {
+            (3.048, console.text("ft", "фт"))
         } else {
-            route
+            (5., console.text("m", "м"))
+        };
+        let amount = (distance / step).round().max(1.) as u32 * if imperial { 10 } else { 5 };
+        format!("{}  {amount} {units}", console.text("Ice", "Лёд"))
+    } else {
+        state.to_owned()
+    };
+    let accent = if surface == Surface::Ice || ice_ahead.is_some() {
+        rgb(0xff9825)
+    } else {
+        route
+    };
+    let size = 38.;
+    let w = c.text_width(size, true, &label) + 81.;
+    panel::card(c, [x, 534., w, 66.], 17., shadow);
+    panel::card(c, [x, 530., w, 66.], 17., paper);
+    disk(c, Vec2::new(x + 29., 563.), 9., accent);
+    c.text([x + 53., 540.], size, 0., true, ink, &label);
+    let length = if imperial { 100. * 0.3048 } else { 25. } * ALONG;
+    c.rect([1385. - length, 587., length, 4.], ink);
+    for xx in [1385. - length, 1385.] {
+        c.rect([xx, 578., 3., 12.], ink);
+    }
+    center(
+        c,
+        1385. - length / 2.,
+        542.,
+        29.,
+        true,
+        ink,
+        if imperial {
+            console.text("100 ft", "100 фт")
+        } else {
+            console.text("25 m", "25 м")
         },
     );
-    c.text([625., 608.], 62., 0., true, accent, state);
+    c.rect([SPLIT, 0., 2., 625.], shadow);
 }
 
 #[cfg(test)]

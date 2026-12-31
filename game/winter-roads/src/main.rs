@@ -219,7 +219,7 @@ impl ApplicationHandler for App {
         {
             return;
         }
-        let driving = g.menu.page == menu::Page::Drive;
+        let driving = g.menu.page == menu::Page::Drive && !g.console_open();
         match event {
             WindowEvent::Focused(f) => {
                 if !f {
@@ -241,6 +241,11 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorLeft { .. } => g.menu.pointer(None),
             WindowEvent::MouseInput { button, state, .. } => match button {
+                MouseButton::Left if g.console_open() => {
+                    if state.is_pressed() {
+                        g.touch_console();
+                    }
+                }
                 MouseButton::Left if driving => g.pin_view(state.is_pressed()),
                 MouseButton::Left if state.is_pressed() => g.click(),
                 MouseButton::Left => g.end_drag(),
@@ -259,7 +264,7 @@ impl ApplicationHandler for App {
             }
             _ => (),
         }
-        let now_driving = g.menu.page == menu::Page::Drive;
+        let now_driving = g.menu.page == menu::Page::Drive && !g.console_open();
         if !self.smoke && driving != now_driving {
             // Raw deltas keep flowing at a window edge. Release confinement
             // on pause, focus loss and finish, even if LMB is still held.

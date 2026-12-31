@@ -11,6 +11,7 @@ mod trails;
 use profile::GpuTime;
 pub mod ui;
 use anyhow::{Context, Result};
+pub use display::{Console, ConsoleAction, ConsolePage};
 pub use engine_core::Customization;
 use engine_scene::Assets;
 use frame::Globals;
@@ -168,6 +169,7 @@ pub struct Renderer {
     mirrors: Option<mirrors::Mirrors>,
     tiles: Scenery,
     pub imperial: bool,
+    pub console: Console,
     pub inspect_body: bool,
     pub ui: Canvas,
     profile: Option<GpuTime>,
@@ -246,7 +248,7 @@ impl Renderer {
         let spruce_mesh = Spruces::new(&d, &engine_scene::spruce_mesh());
         let mountains = Geometry::new(&d, &assets.mountains);
         let (ui, pixels) = Canvas::new()?;
-        let display = display::Display::new(&d, config.format, &ui);
+        let display = display::Display::new(&d, config.format, &ui, &assets.body);
         let atlas = texture(
             &d,
             2048,
@@ -331,6 +333,7 @@ impl Renderer {
             mirrors,
             tiles,
             imperial: false,
+            console: Console::default(),
             inspect_body: false,
             ui,
             profile,
@@ -416,6 +419,16 @@ impl Renderer {
         #[cfg(feature = "visual-tools")]
         let pass = DrawPass::new(pass, &self.counts[slot]);
         pass
+    }
+    /// Cursor positions are measured in the logical window used by the game UI.
+    pub fn console_action(&self, car: &engine_core::Car, mouse: [f32; 2]) -> Option<ConsoleAction> {
+        let size = glam::Vec2::new(self.ui.width, self.ui.height);
+        self.display
+            .touch(car, size.x / size.y, glam::Vec2::from(mouse) / size)
+    }
+    /// Zero for samples which reused the previous cockpit texture.
+    pub fn profile_display(&self) -> &[f32] {
+        self.profile.as_ref().map_or(&[], |p| &p.display)
     }
     pub fn draw(&mut self, f: &Frame, capture: Option<&Path>) -> Result<()> {
         #[cfg(feature = "visual-tools")]
@@ -513,13 +526,22 @@ impl Renderer {
             q.write_buffer(&self.ink, 0, bytemuck::cast_slice(&self.ui.vertices));
         }
         let mut encoder = d.create_command_encoder(&Default::default());
-        if in_cabin
+        if let Some(time) = self.profile.as_mut() {
+            time.start(d, q, capture.is_some());
+        }
+        let refresh = in_cabin
             && self
                 .display
-                .prepare(f, self.imperial, backup, capture.is_some())
-        {
-            self.display
-                .render(&mut encoder, q, &self.pipes.hud, &self.overlay);
+                .prepare(f, self.console, self.imperial, backup, capture.is_some());
+        if refresh {
+            self.display.render(
+                &mut encoder,
+                q,
+                &self.pipes,
+                self.external_font.as_ref().unwrap_or(&self.overlay),
+                [&self.far, &self.glass],
+                self.profile.as_ref().and_then(|t| t.pass(6)),
+            );
         }
         let depth = |view, clear| {
             Some(RenderPassDepthStencilAttachment {
@@ -566,9 +588,7 @@ impl Renderer {
             }
         };
         let p = &self.pipes;
-        if let Some(time) = self.profile.as_mut() {
-            time.start(d, q, capture.is_some());
-        }
+
         // Keep this in sync with the early return in scene.wgsl::shadow.
         let sun_shadows = globals.casts_shadows();
         self.spruce_mesh.prepare(
@@ -845,6 +865,7 @@ impl Renderer {
                 sun_shadows,
                 mirrors.is_some(),
                 globals.casts_lamps(),
+                refresh,
             );
         }
         q.submit([encoder.finish()]);

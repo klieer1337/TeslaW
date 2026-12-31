@@ -71,7 +71,10 @@ impl Wipers {
         self.mode
     }
     pub fn cycle(&mut self) {
-        self.mode = self.mode.next_mode();
+        self.select(self.mode.next_mode());
+    }
+    pub fn select(&mut self, mode: WiperMode) {
+        self.mode = mode;
         self.indicator = 2.2;
     }
     pub fn indicator(self) -> f32 {

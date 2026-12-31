@@ -209,7 +209,48 @@ impl Game {
             dy * gain * if self.settings.invert_y { -1. } else { 1. },
         )
     }
+    pub fn console_open(&self) -> bool {
+        self.menu.page == Page::Drive
+            && self.photo.is_none()
+            && self.rig.mode == 1
+            && self.keys.contains(&KeyCode::Tab)
+            && !self.settings.binds.contains(&KeyCode::Tab)
+            && !self.keys.contains(&self.settings.binds[12])
+    }
+    pub fn touch_console(&mut self) {
+        use engine_renderer::{ConsoleAction::*, ConsolePage};
+        let Some(action) = self.gfx.console_action(self.sim.car(), self.mouse) else {
+            return;
+        };
+        let panel = &mut self.gfx.console;
+        match action {
+            Trip => {
+                panel.page = if panel.page == ConsolePage::Trip {
+                    ConsolePage::Map
+                } else {
+                    ConsolePage::Trip
+                };
+            }
+            Map => panel.page = ConsolePage::Map,
+            Expand => panel.toggle_scene(),
+            Lights => self
+                .night
+                .power(self.settings.adaptive_lights, self.weather),
+            Defrost => self.night.heating ^= true,
+            Dome => self.night.dome_on ^= true,
+            Wipers => self.wipers.select(self.wipers.mode()),
+            Wiper(mode) => self.wipers.select(mode),
+            Assist => {
+                self.settings.assist ^= true;
+                self.save();
+            }
+        }
+        self.sound();
+    }
     pub fn free_look(&mut self, dx: f32, dy: f32) {
+        if self.console_open() {
+            return;
+        }
         if self.menu.page == Page::Drive {
             let (dx, dy) = self.camera_input(dx, dy);
             if let Some(photo) = &mut self.photo {
@@ -223,6 +264,9 @@ impl Game {
         self.rig.dragging_view(pressed && self.photo.is_none());
     }
     pub fn zoom(&mut self, lines: f32) {
+        if self.console_open() {
+            return;
+        }
         if let Some(photo) = &mut self.photo {
             photo.zoom(lines);
         } else if self.menu.workshop {
@@ -485,6 +529,14 @@ impl Game {
             self.settings.hud.visible ^= true;
             self.menu.clear_notice();
             self.save();
+            return;
+        }
+        if k == KeyM
+            && self.menu.page == Drive
+            && self.rig.mode == 1
+            && !self.settings.binds.contains(&k)
+        {
+            self.gfx.console.toggle_scene();
             return;
         }
         if k == F3 {
@@ -1282,6 +1334,8 @@ impl Game {
             let view = self.rig.drive(car, &self.def, traffic, dt, glance as f32);
             if drive && self.rig.mode == 1 && self.keys.contains(&s.binds[12]) {
                 engine_renderer::View::footwell(car)
+            } else if self.console_open() {
+                engine_renderer::View::console(car, size.width as f32 / size.height as f32)
             } else {
                 view
             }
@@ -1316,6 +1370,8 @@ impl Game {
             );
         }
         self.gfx.imperial = s.imperial;
+        self.gfx.console.russian = s.language == crate::i18n::Language::Ru;
+        self.gfx.console.assist = s.assist;
         self.gfx.inspect_body = self.menu.page == Paused;
         self.gfx.resize(size.width, size.height, s.vsync);
         self.gfx.ui.begin(size.width, size.height);
@@ -1325,7 +1381,7 @@ impl Game {
             if !self.capture {
                 photo.draw(&mut self.gfx.ui, s.language);
             }
-        } else {
+        } else if !self.console_open() {
             self.menu.draw(
                 &mut self.gfx.ui,
                 s,
@@ -1342,7 +1398,7 @@ impl Game {
                 },
             );
         }
-        if drive && self.photo.is_none() && s.hud.visible && s.hud.notices {
+        if drive && !self.console_open() && self.photo.is_none() && s.hud.visible && s.hud.notices {
             self.menu.driving_status(
                 &mut self.gfx.ui,
                 s.language,

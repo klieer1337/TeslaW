@@ -20,6 +20,14 @@ pub struct View {
     pub fov: f32,
 }
 impl View {
+    /// The physical centre screen stays in the car. Fit its whole bezel even at 4:3.
+    pub fn console(car: &Car, aspect: f32) -> Self {
+        Self {
+            eye: car.pos + car.body() * Vec3::new(-0.02, 1.04, -0.09),
+            aim: car.pos + car.body() * Vec3::new(0., 0.848, -0.62),
+            fov: (2. * (0.22f32.max(0.39 / aspect)).atan()).to_degrees(),
+        }
+    }
     /// Dedicated camera under the steering column, rigid to the chassis.
     pub fn footwell(car: &Car) -> Self {
         Self {
