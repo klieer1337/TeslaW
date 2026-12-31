@@ -127,6 +127,11 @@ pub fn load_car(file: &Path, def: &Definition) -> Result<(Mesh, Mesh)> {
                 interior::pedals(vertices, &indices);
             }
             dst.indices.extend(indices.into_iter().map(|i| base + i));
+            if name == "GlossyInterior" {
+                let center =
+                    (wheel_center - Vec3::from(def.origin)) * convert * def.meters_per_unit;
+                interior::close_column(dst, base as usize, center);
+            }
         }
     }
     ensure!(
@@ -167,7 +172,7 @@ mod tests {
         let root = Path::new("../../assets");
         let d = Definition::read(&root.join("vehicles/model3.json")).unwrap();
         let a = Assets::load(root, &d).unwrap();
-        assert_eq!(a.body.vertices.len() + a.glass.vertices.len(), 169982);
+        assert_eq!(a.body.vertices.len() + a.glass.vertices.len(), 169982 + 53);
         for i in 0..4 {
             let mut min = Vec3::splat(1e6);
             let mut max = -min;

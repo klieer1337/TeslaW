@@ -373,7 +373,8 @@ impl Frame<'_> {
         models[9] = (body
             * translate(center)
             * Mat4::from_axis_angle(
-                Vec3::new(0., 0.29, 1.).normalize(),
+                // The Model 3 rim plane is tilted 15 degrees towards the driver.
+                Quat::from_rotation_x(-15_f32.to_radians()) * Vec3::Z,
                 -car.steering_input() * 12.7,
             )
             * translate(-center))

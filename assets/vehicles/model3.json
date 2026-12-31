@@ -6,7 +6,7 @@
   "wheelbase": 2.891,
   "track": 1.574,
   "radius": 0.3594,
-  "steering_center": [1.61, 0.85, 3.23],
+  "steering_center": [1.611624, 0.84993, 3.23720],
   "eye": [-0.45, 1.17, 0.188],
   "mass": 1810.0,
   "inertia": 2900.0,

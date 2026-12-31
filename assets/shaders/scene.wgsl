@@ -80,6 +80,7 @@ fn scene(v:Vertex)->Vary{
             bone=9u+v.instance;
             if(v.props.z==1.){rgb=select(vec3f(0.055,0.073,0.09),vec3f(0.65,0.69,0.72),v.instance%2u==0u);}
         }else{
+            if bone==9u && v.props.z==8. {uv.y=9.;}
             if(v.props.z==1.){rgb=g.paint.xyz;}
             if v.props.z==0. && bone>=1u && bone<=4u && g.equipment.x>0.5 {
                 let metal=array<vec3f,3>(vec3f(0.048,0.058,0.072),vec3f(0.445,0.215,0.073),vec3f(0.72,0.76,0.81));
@@ -650,6 +651,7 @@ fn body_snow(p:vec3f,n:vec3f,grain:f32)->vec2f{
         glow+=vec3f(0.32,0.51,0.62)*(0.14+0.28*g.paint.w);
     }
     if(kind==8.){
+        let steering=i.uv.y>8.5;
         // Interior materials share the source mesh's kind, but they do not
         // share the same response at night. Light gray trim needs a controlled
         // blue lift, while the black suede and leather should stay matte and
@@ -665,18 +667,21 @@ fn body_snow(p:vec3f,n:vec3f,grain:f32)->vec2f{
         if i.props.w==0. {
             let local_n=vec3f(dot(n,g.models[0][0].xyz),dot(n,g.models[0][1].xyz),dot(n,g.models[0][2].xyz));
             let cabin_zone=mix(1.,0.76,headliner);
-            glow+=cabin_fill(i.object,local_n)*(1.-g.sun.w)*0.30*cabin_zone;
+            // Sample light at the rotated wheel, but keep the leather grain
+            // in the original coordinates so it stays attached to the rim.
+            let pos=vec3f(dot(i.p,g.models[0][0].xyz),dot(i.p,g.models[0][1].xyz),dot(i.p,g.models[0][2].xyz));
+            glow+=cabin_fill(pos,local_n)*(1.-g.sun.w)*0.30*cabin_zone;
             if g.winter.z>0.001 {
-                let delta=vec3f(0.,1.302,0.034)-i.object;
+                let delta=vec3f(0.,1.302,0.034)-pos;
                 let distance2=dot(delta,delta);
                 let diffuse=max(0.,dot(local_n,delta)*inverseSqrt(distance2+0.0001));
-                let mask=(0.16+0.84*diffuse)*smoothstep(0.13,0.88,i.object.y);
+                let mask=(0.16+0.84*diffuse)*smoothstep(0.13,0.88,pos.y);
                 let lit=(0.012+base*0.34)*mask/(0.56+2.7*distance2);
                 glow+=vec3f(1.,0.66,0.36)*lit*g.winter.z*0.82;
                 if i.uv.x< -5.5 {glow+=vec3f(2.6,1.96,1.23)*g.winter.z;}
             }
             // A slim, indirect light under the dashboard and along the doors.
-            if g.paint.w>0. && g.sun.w<0.7 && i.object.y>0.62 && i.object.y<0.94 {
+            if !steering && i.uv.x>=0. && g.paint.w>0. && g.sun.w<0.7 && i.object.y>0.62 && i.object.y<0.94 {
                 let depth=abs(i.object.z+0.743);
                 let side=smoothstep(0.70,0.79,abs(i.object.x));
                 let gate=max(side,1.-smoothstep(0.05,0.22,depth));
@@ -697,11 +702,11 @@ fn body_snow(p:vec3f,n:vec3f,grain:f32)->vec2f{
                 glow*=1.-0.81*contact;
             }
         }
-        let grain=material_tex(i.object*4.8,3);
+        let grain=material_tex(i.object*select(4.8,7.2,steering),3);
         // The soft headliner and visors scatter light over a broader
         // lobe than the leather. Keep their short fibres sub-millimetre.
         let cloth=smoothstep(1.04,1.22,i.object.y);
-        n=bump(n,i.p,grain.b*mix(0.00062,0.000064,cloth));
+        n=bump(n,i.p,grain.b*mix(select(0.00062,0.00024,steering),0.000064,cloth));
         rough=mix(clamp(rough+(grain.a-0.5)*0.38,0.4,0.94),0.92,cloth);
         metal*=1.-cloth;
         base*=mix(0.64+grain.b*0.84,0.83+grain.b*0.43,cloth);

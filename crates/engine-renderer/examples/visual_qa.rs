@@ -37,6 +37,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
     let optics = args.next_if(|arg| arg == "--optics").is_some();
     let squall_only = args.next_if(|arg| arg == "--squall").is_some();
     let display_only = args.next_if(|arg| arg == "--display").is_some();
+    let steering_only = args.next_if(|arg| arg == "--steering").is_some();
     let timber_only = args.next_if(|arg| arg == "--timber").is_some();
     let sleet_only = args.next_if(|arg| arg == "--sleet").is_some();
     let summit_only = args.next_if(|arg| arg == "--summit").is_some();
@@ -183,6 +184,11 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
         ("forest", 2, 14., 0.),
         ("pavement", 1, 13., 0.),
         ("steering", 1, 13., 0.),
+        ("steering_neutral", 1, 13., 0.),
+        ("steering_left", 1, 13., 0.),
+        ("steering_right", 1, 13., 0.),
+        ("steering_back", 1, 13., 0.),
+        ("steering_night", 0, 23., 0.),
         ("mirrors", 2, 15., 0.),
         ("mirrors_empty", 2, 15., 0.),
         ("lod_near", 1, 13., 0.),
@@ -272,6 +278,9 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             break;
         }
         if (timber_only || sleet_only || summit_only) && name.starts_with("squall_") {
+            continue;
+        }
+        if steering_only && !name.starts_with("steering") {
             continue;
         }
         if display_only
@@ -478,6 +487,15 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             "steering" => {
                 car.steer = 0.24;
                 (Vec3::from(def.eye), Vec3::new(-0.45, 0.78, -0.65), 70.)
+            }
+            n if n.starts_with("steering_") => {
+                car.steer = match n {
+                    "steering_neutral" => 0.,
+                    "steering_left" => -0.125,
+                    "steering_back" => 0.247,
+                    _ => 0.125,
+                };
+                (Vec3::from(def.eye), Vec3::new(-0.45, 0.79, -0.52), 35.)
             }
             "forest" => (Vec3::new(8.7, 1.35, 0.), Vec3::new(16., 3., -9.), 52.),
             "pavement" => (Vec3::new(-1.6, 0.29, -3.), Vec3::new(-1.6, 0., -4.), 53.),
@@ -743,7 +761,7 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             lights: (optics && name != "optics_off")
                 || (name.starts_with("squall_") && name != "squall_fog_off")
                 || name.starts_with("glare_")
-                || name == "inside_night"
+                || matches!(name, "inside_night" | "steering_night")
                 || name.starts_with("pane_")
                 || name.starts_with("snow")
                 || name.starts_with("glacier")
