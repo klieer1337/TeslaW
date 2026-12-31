@@ -13,7 +13,7 @@ use engine_core::{Definition, PRESETS, Simulation, Weather};
 use engine_renderer::{Frame, Renderer};
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Instant};
 pub use ui_qa::qa_size;
-use winit::{dpi::PhysicalSize, keyboard::KeyCode, window::Window};
+use winit::{keyboard::KeyCode, window::Window};
 
 pub struct Game {
     pub window: Arc<Window>,
@@ -443,6 +443,9 @@ impl Game {
                     return;
                 }
                 let s = &mut self.settings;
+                if s.locked(self.menu.tab, i) {
+                    return;
+                }
                 s.edit(self.menu.tab, i, d);
                 if (self.menu.tab, i) == (3, 12) {
                     self.night.set_mode(
@@ -454,17 +457,16 @@ impl Game {
                         self.weather,
                     );
                 }
-                if self.menu.tab == 0 {
-                    if i == 0 && s.full {
-                        s.full = false;
-                        crate::launch::apply_borderless(&self.window, false).ok();
-                    }
-                    if i == 1 {
-                        crate::launch::apply_borderless(&self.window, s.full).ok();
-                    }
-                    if (i == 0 || i == 1) && !s.full {
-                        let (w, h) = RES[s.resolution];
-                        let _ = self.window.request_inner_size(PhysicalSize::new(w, h));
+                if self.menu.tab == 0
+                    && i < 2
+                    && !self.smoke
+                    && let Err(e) = crate::video::apply(&self.window, s)
+                {
+                    eprintln!("Display mode: {e}");
+                    s.window_mode = WindowMode::Borderless;
+                    if let Err(e) = crate::video::layout(&self.window, s) {
+                        eprintln!("Display fallback: {e}");
+                        return;
                     }
                 }
                 self.preview_weather();

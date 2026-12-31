@@ -39,6 +39,20 @@ impl Game {
                 self.click();
                 assert_eq!(self.settings.language, crate::i18n::Language::Ru);
             }
+            34 => {
+                self.tap(ArrowRight);
+                assert_eq!(self.settings.window_mode, WindowMode::Fullscreen);
+                return Some("graphics-fullscreen");
+            }
+            35 => {
+                self.tap(ArrowRight);
+                assert_eq!(self.settings.window_mode, WindowMode::Windowed);
+                return Some("graphics-windowed");
+            }
+            36 => {
+                self.tap(ArrowRight);
+                assert_eq!(self.settings.window_mode, WindowMode::Borderless);
+            }
             38 => return Some("graphics"),
             39 | 58 | 82 | 102 => self.tap(Tab),
             43 => {

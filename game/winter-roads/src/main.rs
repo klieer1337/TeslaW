@@ -13,12 +13,13 @@ mod night;
 mod settings;
 mod sprint;
 mod ui;
+mod video;
 use anyhow::{Context, Result};
 use engine_core::Definition;
 use engine_renderer::{RenderSurface, Renderer};
 use engine_scene::Assets;
 use game::Game;
-use settings::{RES, Settings};
+use settings::Settings;
 use std::{
     path::PathBuf,
     sync::{Arc, mpsc},
@@ -97,22 +98,38 @@ impl App {
 
     fn start(&mut self, el: &ActiveEventLoop) -> Result<()> {
         if self.window.is_none() {
-            let (w, h) = if self.loading_shot || std::env::args().any(|a| a == "--ui-qa") {
-                game::qa_size()?
-            } else {
-                RES[self.settings.resolution]
-            };
-            let attributes = Window::default_attributes()
+            let testing = self.hidden || self.smoke;
+            let mut attributes = Window::default_attributes()
                 .with_visible(false)
                 .with_active(false)
-                .with_title("Winter Roads    /    Nordpass")
-                .with_inner_size(PhysicalSize::new(w, h))
-                .with_min_inner_size(PhysicalSize::new(800, 450));
+                .with_title("Winter Roads    /    Nordpass");
+            if testing {
+                let size = game::qa_size()?;
+                attributes = attributes
+                    .with_inner_size(PhysicalSize::<u32>::from(size))
+                    .with_decorations(false)
+                    .with_resizable(false);
+                self.settings.screen.actual = size;
+            } else {
+                let monitor = el
+                    .primary_monitor()
+                    .or_else(|| el.available_monitors().next())
+                    .context("No connected monitor")?;
+                let decorated = self.settings.window_mode == settings::WindowMode::Windowed;
+                let size = if decorated {
+                    PhysicalSize::from(video::MIN)
+                } else {
+                    monitor.size()
+                };
+                attributes = attributes
+                    .with_position(monitor.position())
+                    .with_inner_size(size)
+                    .with_decorations(decorated)
+                    .with_resizable(decorated);
+            }
             let window = Arc::new(el.create_window(attributes)?);
-            // Size the hidden surface before creating the swapchain. The first
-            // visible frame then has the correct monitor dimensions already.
-            if self.settings.full && !self.hidden {
-                launch::apply_borderless(&window, true)?;
+            if !testing {
+                video::layout(&window, &mut self.settings)?;
             }
             if !self.hidden || self.loading_shot {
                 let capture = self
@@ -178,6 +195,11 @@ impl App {
             el.exit();
         } else if !self.hidden {
             game.window.set_visible(true);
+            // Defer a physical display mode switch until the first frame is ready.
+            if !self.smoke && game.settings.window_mode == settings::WindowMode::Fullscreen {
+                video::apply(&game.window, &mut game.settings)?;
+                game.window.request_redraw();
+            }
         }
         self.splash = None;
         Ok(())
@@ -221,6 +243,13 @@ impl ApplicationHandler for App {
         }
         let driving = g.menu.page == menu::Page::Drive && !g.console_open();
         match event {
+            WindowEvent::Moved(_)
+            | WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. } => {
+                if let Err(e) = video::sync(&g.window, &mut g.settings) {
+                    eprintln!("Monitor change: {e}");
+                }
+            }
             WindowEvent::Focused(f) => {
                 if !f {
                     g.pause();

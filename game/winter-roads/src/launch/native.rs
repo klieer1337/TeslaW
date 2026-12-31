@@ -121,7 +121,7 @@ impl Surface {
                 std::io::Error::last_os_error()
             );
             if first && visible {
-                ShowWindow(hwnd, SW_SHOW);
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             }
         }
         Ok(())

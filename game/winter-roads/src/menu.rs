@@ -152,6 +152,13 @@ mod tests {
             }
             for i in 0..rows.len() {
                 let mut s = Settings::default();
+                if s.locked(tab, i) {
+                    let native = s.label(tab, i);
+                    s.edit(tab, i, 1);
+                    assert_eq!(native, s.label(tab, i));
+                    s.window_mode = WindowMode::Windowed;
+                    s.screen = crate::video::Screen::fixture();
+                }
                 let before = s.label(tab, i);
                 s.edit(tab, i, 1);
                 assert_ne!(before, s.label(tab, i));

@@ -13,91 +13,6 @@ use std::{
 };
 use winit::{event_loop::ActiveEventLoop, window::Window};
 
-/// Change the game window style without calling `SetForegroundWindow` or
-/// winit's fullscreen activation path. Windows may otherwise show the Alt+Tab
-/// switcher when a hidden borderless window is created during boot.
-#[cfg(windows)]
-pub fn apply_borderless(window: &Window, enabled: bool) -> Result<()> {
-    use std::ptr::null_mut;
-    use windows_sys::Win32::{
-        Foundation::RECT,
-        Graphics::Gdi::{
-            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
-        },
-        UI::WindowsAndMessaging::{
-            GWL_STYLE, GetWindowLongW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
-            SWP_NOZORDER, SetWindowLongW, SetWindowPos, WS_OVERLAPPEDWINDOW,
-        },
-    };
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-
-    let RawWindowHandle::Win32(handle) = window.window_handle()?.as_raw() else {
-        anyhow::bail!("Expected Win32 game window");
-    };
-    let hwnd = handle.hwnd.get() as _;
-    // SAFETY: hwnd belongs to the live winit window. Every call is confined to
-    // the event-loop thread and does not request foreground activation.
-    unsafe {
-        let style = if enabled {
-            GetWindowLongW(hwnd, GWL_STYLE)
-                & !(windows_sys::Win32::UI::WindowsAndMessaging::WS_CAPTION as i32
-                    | windows_sys::Win32::UI::WindowsAndMessaging::WS_THICKFRAME as i32
-                    | windows_sys::Win32::UI::WindowsAndMessaging::WS_MINIMIZEBOX as i32
-                    | windows_sys::Win32::UI::WindowsAndMessaging::WS_MAXIMIZEBOX as i32
-                    | windows_sys::Win32::UI::WindowsAndMessaging::WS_SYSMENU as i32)
-        } else {
-            GetWindowLongW(hwnd, GWL_STYLE) | WS_OVERLAPPEDWINDOW as i32
-        };
-        SetWindowLongW(hwnd, GWL_STYLE, style);
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: size_of::<MONITORINFO>() as u32,
-            rcMonitor: RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            rcWork: RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            dwFlags: 0,
-        };
-        if enabled && !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
-            let r = info.rcMonitor;
-            SetWindowPos(
-                hwnd,
-                null_mut(),
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-            );
-        } else if !enabled {
-            let size = window.inner_size();
-            SetWindowPos(
-                hwnd,
-                null_mut(),
-                0,
-                0,
-                size.width as i32,
-                size.height as i32,
-                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
-            );
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(windows))]
-pub fn apply_borderless(_: &Window, _: bool) -> Result<()> {
-    Ok(())
-}
-
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 pub struct Launch {
@@ -121,8 +36,9 @@ impl Launch {
         language: Language,
         capture: Option<PathBuf>,
     ) -> Result<Self> {
+        // Match the exact client rect prepared for the first DX12 frame.
         let size = game.inner_size();
-        let art = Artwork::new(size.width.max(800), size.height.max(450), language)?;
+        let art = Artwork::new(size.width, size.height, language)?;
         let attr = Window::default_attributes()
             .with_title("Winter Roads")
             .with_visible(false)
@@ -226,5 +142,102 @@ impl Drop for Launch {
                 self.reduced
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        settings::{Settings, WindowMode},
+        video,
+    };
+    use winit::{
+        application::ApplicationHandler, event::WindowEvent, event_loop::EventLoop,
+        platform::windows::EventLoopBuilderExtWindows, window::WindowId,
+    };
+
+    #[test]
+    #[ignore = "requires a Windows desktop, all test surfaces stay hidden"]
+    fn hidden_display_handoff() {
+        struct Probe;
+        impl ApplicationHandler for Probe {
+            fn resumed(&mut self, el: &ActiveEventLoop) {
+                let w = el
+                    .create_window(
+                        Window::default_attributes()
+                            .with_visible(false)
+                            .with_active(false)
+                            .with_decorations(false)
+                            .with_resizable(false),
+                    )
+                    .unwrap();
+                let mut s = Settings::default();
+                for (mode, size) in [
+                    (WindowMode::Borderless, None),
+                    (WindowMode::Windowed, Some((1024, 576))),
+                    (WindowMode::Windowed, Some((7680, 4320))),
+                    (WindowMode::Fullscreen, None),
+                    (WindowMode::Windowed, None),
+                    (WindowMode::Borderless, None),
+                ] {
+                    s.window_mode = mode;
+                    s.resolution = size;
+                    // Boot layout only. Never change display modes in tests.
+                    video::layout(&w, &mut s).unwrap();
+                    let monitor = w.current_monitor().unwrap();
+                    if mode == WindowMode::Fullscreen {
+                        let hz = monitor.refresh_rate_millihertz().unwrap_or(60_000);
+                        let desktop = monitor.size().into();
+                        let selected = video::exclusive(&monitor, desktop, hz);
+                        eprintln!(
+                            "Driver test for desktop fullscreen: {:?}",
+                            selected.as_ref().map(ToString::to_string)
+                        );
+                        if let Some(video) = selected {
+                            assert_eq!(video.size(), monitor.size());
+                        }
+                        assert!(video::exclusive(&monitor, (1, 1), hz).is_none());
+                        assert_eq!(monitor.size(), w.inner_size());
+                    }
+                    let capture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../captures/display-check");
+                    let splash = Launch::new(el, &w, s.language, Some(capture)).unwrap();
+                    eprintln!(
+                        "{mode:?} requested {size:?}, client {:?} at {:?}, DPI scale {}",
+                        w.inner_size(),
+                        w.inner_position().unwrap(),
+                        w.scale_factor()
+                    );
+                    assert_eq!(splash.window.inner_size(), w.inner_size());
+                    assert_eq!(
+                        splash.window.inner_position().unwrap(),
+                        w.inner_position().unwrap()
+                    );
+                    assert_eq!(splash.art.pixels.dimensions(), s.screen.actual);
+                    assert_eq!(w.is_visible(), Some(false));
+                    assert_eq!(splash.window.is_visible(), Some(false));
+                    assert_eq!(w.fullscreen(), None);
+                    if mode != WindowMode::Windowed {
+                        assert_eq!(w.inner_size(), monitor.size());
+                        assert_eq!(w.inner_position().unwrap(), monitor.position());
+                    } else {
+                        assert!(w.is_decorated());
+                        assert!(w.outer_size().width <= monitor.size().width);
+                        assert!(w.outer_size().height <= monitor.size().height);
+                        if size == Some((1024, 576))
+                            && monitor.size().width >= 1280
+                            && monitor.size().height >= 720
+                        {
+                            assert_eq!(s.screen.actual, (1024, 576));
+                        }
+                    }
+                }
+                el.exit();
+            }
+            fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+        }
+        let el = EventLoop::builder().with_any_thread(true).build().unwrap();
+        el.run_app(&mut Probe).unwrap();
     }
 }

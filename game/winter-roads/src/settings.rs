@@ -33,8 +33,8 @@ pub const TABS: [&str; 6] = [
 ];
 pub const ROWS: [&[&str]; TABS.len()] = [
     &[
-        "Window size",
-        "Fullscreen",
+        "Window mode",
+        "Resolution",
         "VSync",
         "Shadows",
         "Forest detail",
@@ -179,8 +179,14 @@ impl Part {
 #[serde(default)]
 pub struct Settings {
     pub language: crate::i18n::Language,
-    pub resolution: usize,
-    pub full: bool,
+    #[serde(deserialize_with = "read_resolution")]
+    pub resolution: Option<(u32, u32)>,
+    #[serde(deserialize_with = "read_resolution")]
+    pub fullscreen_resolution: Option<(u32, u32)>,
+    #[serde(alias = "full", deserialize_with = "read_window_mode")]
+    pub window_mode: WindowMode,
+    #[serde(skip)]
+    pub screen: crate::video::Screen,
     pub vsync: bool,
     pub shadows: u8,
     pub textures: bool,
@@ -232,8 +238,10 @@ impl Default for Settings {
         use KeyCode::*;
         Self {
             language: crate::i18n::Language::default(),
-            resolution: 0,
-            full: false,
+            resolution: None,
+            fullscreen_resolution: None,
+            window_mode: WindowMode::default(),
+            screen: crate::video::Screen::default(),
             vsync: true,
             shadows: 2,
             textures: true,
@@ -280,6 +288,44 @@ impl Default for Settings {
 // Preserve the previous default for old profiles without a mode.
 fn legacy_steering() -> Steering {
     Steering::Race
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowMode {
+    Windowed,
+    #[default]
+    Borderless,
+    Fullscreen,
+}
+
+fn read_window_mode<'de, D: serde::Deserializer<'de>>(input: D) -> Result<WindowMode, D::Error> {
+    use serde_json::Value;
+    // The old "full" toggle covered the desktop without changing video modes.
+    Ok(match Value::deserialize(input)? {
+        Value::Bool(false) => WindowMode::Windowed,
+        Value::String(mode) if mode.eq_ignore_ascii_case("windowed") => WindowMode::Windowed,
+        Value::String(mode) if mode.eq_ignore_ascii_case("fullscreen") => WindowMode::Fullscreen,
+        _ => WindowMode::Borderless,
+    })
+}
+
+fn read_resolution<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<(u32, u32)>, D::Error> {
+    use serde_json::Value;
+    let size = match Value::deserialize(input)? {
+        Value::Number(index) => index
+            .as_u64()
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| RES.get(i).copied()),
+        Value::String(text) => text
+            .split_once(['x', 'X', '×'])
+            .and_then(|(w, h)| Some((w.trim().parse().ok()?, h.trim().parse().ok()?))),
+        Value::Array(values) => serde_json::from_value(Value::Array(values)).ok(),
+        _ => None,
+    };
+    Ok(size.filter(|&(w, h)| (800..=16384).contains(&w) && (450..=16384).contains(&h)))
 }
 
 // The previous build stored the steering mode as a boolean and three
@@ -339,7 +385,7 @@ fn read_bindings<'de, D: serde::Deserializer<'de>>(
     Ok(keys)
 }
 
-fn cycle(n: usize, max: usize, delta: i32) -> usize {
+pub(crate) fn cycle(n: usize, max: usize, delta: i32) -> usize {
     (n as i32 + delta).rem_euclid(max as i32) as usize
 }
 /// Accept a quick tap between redraws and allow a reversal before the
@@ -375,11 +421,11 @@ impl TurnKeys {
 }
 impl Settings {
     pub fn load(path: &Path) -> Self {
-        let mut s: Self = std::fs::read(path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+        let bytes = std::fs::read(path).ok();
+        let mut s: Self = bytes
+            .as_deref()
+            .and_then(|raw| serde_json::from_slice(raw).ok())
             .unwrap_or_default();
-        s.resolution %= RES.len();
         s.cap %= CAPS.len();
         s.weather %= PRESETS.len();
         if s.paint >= PAINT.len() {
@@ -436,10 +482,24 @@ impl Settings {
     pub fn sky(&self) -> Weather {
         Weather::new(self.weather, self.hour as f32, self.snow as f32 / 10.)
     }
+    pub fn locked(&self, tab: usize, row: usize) -> bool {
+        (tab, row) == (0, 1) && self.window_mode == WindowMode::Borderless
+    }
     pub fn edit(&mut self, tab: usize, i: usize, d: i32) {
         match (tab, i) {
-            (0, 0) => self.resolution = cycle(self.resolution, RES.len(), d),
-            (0, 1) => self.full ^= true,
+            (0, 1) => self.change_resolution(d),
+            (0, 0) => {
+                let modes = [
+                    WindowMode::Windowed,
+                    WindowMode::Borderless,
+                    WindowMode::Fullscreen,
+                ];
+                let index = modes
+                    .iter()
+                    .position(|&mode| mode == self.window_mode)
+                    .unwrap();
+                self.window_mode = modes[cycle(index, modes.len(), d)];
+            }
             (0, 2) => self.vsync ^= true,
             (0, 3) => self.shadows = cycle(self.shadows as usize, 3, d) as u8,
             (0, 4) => self.textures ^= true,
@@ -544,8 +604,12 @@ impl Settings {
     pub fn label(&self, tab: usize, i: usize) -> String {
         let flag = |b| if b { "On" } else { "Off" };
         let label = match (tab, i) {
-            (0, 0) => return format!("{} x {}", RES[self.resolution].0, RES[self.resolution].1),
-            (0, 1) => flag(self.full),
+            (0, 1) => return self.resolution_label(),
+            (0, 0) => match self.window_mode {
+                WindowMode::Windowed => "Windowed",
+                WindowMode::Borderless => "Borderless",
+                WindowMode::Fullscreen => "Fullscreen",
+            },
             (0, 2) => flag(self.vsync),
             (0, 3) => ["Off", "1024", "2048"][self.shadows as usize],
             (0, 4) => {
@@ -766,6 +830,49 @@ mod tests {
         let off: Settings = serde_json::from_str(r#"{"aa":false}"#).unwrap();
         assert_eq!(off.aa, 0);
     }
+
+    #[test]
+    fn window_modes_cycle_and_keep_legacy_fullscreen_profiles() {
+        let mut s: Settings = serde_json::from_str(r#"{"full":true}"#).unwrap();
+        assert_eq!(s.window_mode, WindowMode::Borderless);
+        s.edit(0, 0, 1);
+        assert_eq!(s.window_mode, WindowMode::Fullscreen);
+        s.edit(0, 0, 1);
+        assert_eq!(s.window_mode, WindowMode::Windowed);
+        s.edit(0, 0, -1);
+        s.resolution = Some((1280, 800));
+        s.fullscreen_resolution = Some((3440, 1440));
+        let saved: Settings = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        assert_eq!(saved.window_mode, WindowMode::Fullscreen);
+        assert_eq!(saved.resolution, s.resolution);
+        assert_eq!(saved.fullscreen_resolution, s.fullscreen_resolution);
+        let old: Settings = serde_json::from_str(r#"{"full":false,"resolution":2}"#).unwrap();
+        assert_eq!(old.window_mode, WindowMode::Windowed);
+        assert_eq!(old.resolution, Some((1920, 1080)));
+    }
+
+    #[test]
+    fn exact_resolution_or_auto_without_resetting_profile() {
+        for (value, expected) in [
+            ("2", Some((1920, 1080))),
+            (r#""3440 × 1440""#, Some((3440, 1440))),
+            (r#""1920 X 1200""#, Some((1920, 1200))),
+            ("[1366,768]", Some((1366, 768))),
+            ("[4294968576,720]", None),
+            ("[0,0]", None),
+            ("99", None),
+            ("null", None),
+            (r#""auto""#, None),
+            (r#""1600 x""#, None),
+        ] {
+            let json = format!(r#"{{"resolution":{value},"paint":7}}"#);
+            let s: Settings = serde_json::from_str(&json).unwrap();
+            assert_eq!(s.resolution, expected, "{value}");
+            assert_eq!(s.paint, 7);
+            assert_eq!(s.window_mode, WindowMode::Borderless);
+        }
+    }
+
     #[test]
     fn pedal_camera_preserves_custom_controls() {
         let json = r#"{"binds":["KeyW","KeyS","KeyA","KeyD","Space","KeyV","KeyC","KeyR","KeyF","KeyQ","KeyE","KeyB"]}"#;

@@ -165,7 +165,7 @@ impl Menu {
                 c.text([x + w - 76., cy - 11.], BODY, 0., true, WHITE, label);
             } else if matches!(
                 (self.tab, i),
-                (0, 1 | 2 | 8) | (3, 0..=2 | 4 | 5 | 8 | 9 | 12) | (4, 3) | (HUD_TAB, _)
+                (0, 2 | 8) | (3, 0..=2 | 4 | 5 | 8 | 9 | 12) | (4, 3) | (HUD_TAB, _)
             ) {
                 let on = raw == "On";
                 let u = x + w - 60.;
@@ -180,14 +180,27 @@ impl Menu {
             } else {
                 let dx = 2. * self.feedback(i);
                 let left = x + w - if compact { 175. } else { 210. };
-                chevron(c, left - dx, cy, -1., mark);
-                chevron(c, x + w - 24. + dx, cy, 1., mark);
+                let locked = s.locked(self.tab, i);
+                if !locked {
+                    chevron(c, left - dx, cy, -1., mark);
+                    chevron(c, x + w - 24. + dx, cy, 1., mark);
+                }
+                let start = left + if compact { 16. } else { 24. };
+                let limit = x + w - 39. - start;
+                let font =
+                    (if compact { 19. } else { BODY }).min(limit / c.measure(1., true, label));
                 c.text(
-                    [left + if compact { 16. } else { 30. }, cy - 11.],
-                    if compact { 19. } else { BODY },
+                    [start, cy - font * 0.55],
+                    font,
                     0.,
                     true,
-                    if sel { FOCUS } else { WHITE },
+                    if locked {
+                        DIM
+                    } else if sel {
+                        FOCUS
+                    } else {
+                        WHITE
+                    },
                     label,
                 );
             }

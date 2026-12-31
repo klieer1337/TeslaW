@@ -318,7 +318,7 @@ impl Menu {
                     }
                 } else if self.tab == 2 {
                     hint(c, a, y, "Enter", lang.tr("Rebind"));
-                } else {
+                } else if !s.locked(self.tab, self.selected) {
                     hint(c, a, y, "A D", lang.tr("Change"));
                 }
             }
