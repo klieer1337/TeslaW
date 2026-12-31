@@ -261,11 +261,13 @@ fn cabin_fill(p:vec3f,n:vec3f)->vec3f{
     let d=dash-p;
     let r2=dot(d,d);
     let lamp=max(0.,dot(n,d)*inverseSqrt(0.001+r2));
-    let screen=(0.24+0.76*lamp)*smoothstep(-0.7,-0.41,p.z)/(1.+6.*r2);
+    // The center display is a local bounce source. Keep its radius tight so
+    // the headliner does not wash out when the rest of the cabin is dark.
+    let screen=(0.24+0.76*lamp)*smoothstep(-0.7,-0.41,p.z)/(1.+7.8*r2);
     let foot=(vec3f(abs(p.x),p.y,p.z)-vec3f(0.42,0.48,-0.83))*vec3f(3.8,4.1,2.4);
     let well=exp(-dot(foot,foot))*(1.-smoothstep(0.55,0.69,p.y));
     let pool=vec3f(0.073,0.060,0.045)*well;
-    var light=vec3f(0.12,0.19,0.27)*screen+vec3f(0.011,0.019,0.032)+pool;
+    var light=vec3f(0.072,0.118,0.176)*screen+vec3f(0.006,0.011,0.019)+pool;
     if g.sun.w>0.99 {return light;}
     for(var k=0u;k<4u;k++){
         let source=g.cabin_sources[k];

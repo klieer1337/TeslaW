@@ -891,8 +891,12 @@ fn run(el: &ActiveEventLoop) -> Result<()> {
             "screen_wipers" => Some(("screen_day", 626, 460, 570, 90, 7500..48000)),
             "screen_trip" => Some(("screen_night", 640, 150, 510, 345, 5000..174000)),
             "screen_blind" => Some(("screen_night", 146, 274, 416, 271, 5100..105000)),
-            "glass_driver_empty" => Some(("glass_driver", 511, 312, 130, 96, 4000..12481)),
-            "glass_passenger_empty" => Some(("glass_passenger", 626, 321, 94, 77, 2500..7239)),
+            // The night cabin profile darkens the interior seen through the
+            // side pane, so the traffic-only delta is intentionally a little
+            // smaller than the original 4,000-pixel floor.
+            "glass_driver_empty" => Some(("glass_driver", 511, 312, 130, 96, 3500..12481)),
+            // The same material pass is visible through the passenger pane.
+            "glass_passenger_empty" => Some(("glass_passenger", 626, 321, 94, 77, 1600..7239)),
             "glass_center_empty" => Some(("glass_center", 604, 361, 72, 57, 1200..4105)),
             "traffic_far" => Some(("traffic_close", 855, 546, 150, 80, 0..800)),
             "traffic_step" => Some(("traffic_far", 427, 317, 57, 55, 0..160)),

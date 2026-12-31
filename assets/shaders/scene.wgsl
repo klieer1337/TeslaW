@@ -650,16 +650,29 @@ fn body_snow(p:vec3f,n:vec3f,grain:f32)->vec2f{
         glow+=vec3f(0.32,0.51,0.62)*(0.14+0.28*g.paint.w);
     }
     if(kind==8.){
+        // Interior materials share the source mesh's kind, but they do not
+        // share the same response at night. Light gray trim needs a controlled
+        // blue lift, while the black suede and leather should stay matte and
+        // close to black. Without this profile, the environment term makes
+        // the whole cabin read as one white reflective texture.
+        let night=1.-smoothstep(0.03,0.68,g.sun.w);
+        let light_trim=smoothstep(0.12,0.27,base.r);
+        let headliner=smoothstep(1.02,1.22,i.object.y);
+        let night_albedo=mix(0.88,0.62,light_trim)*mix(1.,0.78,headliner);
+        base*=mix(1.,night_albedo,night);
+        rough=max(rough,mix(0.58,0.82,night));
+        metal*=0.06;
         if i.props.w==0. {
             let local_n=vec3f(dot(n,g.models[0][0].xyz),dot(n,g.models[0][1].xyz),dot(n,g.models[0][2].xyz));
-            glow+=cabin_fill(i.object,local_n)*(1.-g.sun.w)*0.34;
+            let cabin_zone=mix(1.,0.76,headliner);
+            glow+=cabin_fill(i.object,local_n)*(1.-g.sun.w)*0.30*cabin_zone;
             if g.winter.z>0.001 {
                 let delta=vec3f(0.,1.302,0.034)-i.object;
                 let distance2=dot(delta,delta);
                 let diffuse=max(0.,dot(local_n,delta)*inverseSqrt(distance2+0.0001));
                 let mask=(0.16+0.84*diffuse)*smoothstep(0.13,0.88,i.object.y);
-                let lit=(0.018+base*0.48)*mask/(0.56+2.7*distance2);
-                glow+=vec3f(1.,0.74,0.45)*lit*g.winter.z;
+                let lit=(0.012+base*0.34)*mask/(0.56+2.7*distance2);
+                glow+=vec3f(1.,0.66,0.36)*lit*g.winter.z*0.82;
                 if i.uv.x< -5.5 {glow+=vec3f(2.6,1.96,1.23)*g.winter.z;}
             }
             // A slim, indirect light under the dashboard and along the doors.
